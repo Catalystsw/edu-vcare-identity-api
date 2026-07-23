@@ -1,0 +1,57 @@
+---
+title: Identity & Access Service — Service Card
+owner: identity-team
+service: identity-service
+status: stable
+last_verified: 2026-07-23
+tags: [service-card, catalog]
+related: [index, runbook, integration]
+sync_to_hub: catalog/identity-service.card.md
+---
+
+# Service Card — identity-service
+
+> This is the **cross-cutting summary** that the hub's CI syncs into
+> `../vcare-hub/catalog/identity-service.card.md`. Keep it short and current; it is what
+> other teams (and agents) read to understand this service without cloning it.
+
+| Field | Value |
+|---|---|
+| **Name** | identity-service |
+| **Repo** | `vcare-identity-api` |
+| **Owner** | identity-team |
+| **Status** | active |
+| **Tier** | 1 (sync, critical path) |
+| **Runtime** | Node.js + TypeScript, Express v5 |
+| **Datastore** | PostgreSQL (own schema), Redis (sessions / idempotency) |
+
+## Responsibilities
+Owns **who someone is and whether they may act**: accounts, authentication, roles, sessions, email
+verification, password management, and account status. Issues the signed JWTs (short-lived access +
+rotating refresh) that other services validate **locally** with the shared public key. Is the
+**issuer** for service-to-service tokens and owns the `/internal/users` surface.
+
+## Data owned
+`users`, `refresh_tokens`, `password_resets`, `email_verifications`. See
+[architecture/data-model.md](./architecture/data-model.md). Never stores clinical or marketplace data.
+
+## Depends on
+| Kind | Source | For |
+|---|---|---|
+| — | — | No inbound data dependency; Identity is the platform's authentication authority. |
+
+> **Note:** Care (`../vcare-care-api`) **calls** Identity's `/internal/*` surface (verification unlock,
+> batch user hydration, suspension) and validates Identity-issued JWTs locally with the shared public
+> key — no per-request network call. See [architecture/integration.md](./architecture/integration.md).
+
+## Emits
+| Event | When |
+|---|---|
+| — | None in MVP. Events (e.g. `user.suspended`, `user.verified`) are **future** — see [architecture/future.md](./architecture/future.md). |
+
+## Contracts
+- HTTP: [`contracts/openapi.yaml`](../contracts/openapi.yaml)
+
+## Key links
+- Docs index: [docs/INDEX.md](./INDEX.md)
+- Runbook: [docs/runbook.md](./runbook.md)

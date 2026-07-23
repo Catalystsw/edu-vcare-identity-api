@@ -1,0 +1,45 @@
+---
+title: Identity & Access Service — Docs Index
+owner: identity-team
+service: identity-service
+status: stable
+last_verified: 2026-07-23
+tags: [index, router, identity]
+related: [service-card, system-design]
+---
+
+# Identity & Access Service — Docs Index
+
+**Read this first.** Router for the service's docs. Load only what you need. The **Lens** column is
+the Diátaxis type (a lens over our existing docs — we do not keep a separate tutorial/how-to/…
+folder tree).
+
+## Service-level
+| Doc | Read it when you need to… | Lens |
+|---|---|---|
+| [service-card.md](./service-card.md) | 30-second summary (owner, deps, endpoints, data) — synced to hub | — |
+| [system-design.md](./system-design.md) | see how the service is shaped and route into the architecture shards | explanation |
+| [quickstart.md](./quickstart.md) | run it locally and make a first authenticated request | tutorial |
+| [runbook.md](./runbook.md) | on-call: run it, rotate keys, investigate a session | how-to |
+| [adr/](./adr/) | understand why a design decision was made | explanation |
+
+## Architecture (shards — one doc = one job)
+| Doc | Read it when you need to… | Lens |
+|---|---|---|
+| [architecture/overview.md](./architecture/overview.md) | see this service's role, boundaries, and what it owns vs never touches | explanation |
+| [architecture/data-model.md](./architecture/data-model.md) | look up the tables, columns, constraints, and indexes | reference |
+| [architecture/api.md](./architecture/api.md) | scan the endpoint surface (derives from the contract) | reference |
+| [architecture/security.md](./architecture/security.md) | understand hashing, cookies, RBAC + ownership, secrets, rate limits | explanation |
+| [architecture/sessions-tokens.md](./architecture/sessions-tokens.md) | understand access vs rotating refresh, reuse detection, revoke-family | explanation |
+| [architecture/integration.md](./architecture/integration.md) | understand the S2S token flow and the three Care→Identity cases | explanation |
+| [architecture/observability.md](./architecture/observability.md) | understand logs, correlation-id propagation, health checks | explanation |
+| [architecture/future.md](./architecture/future.md) | see what is deferred (Phase-2 AI, events) and why | explanation |
+
+## Contracts (source of truth — prose above derives from these)
+| Contract | Defines |
+|---|---|
+| [contracts/openapi.yaml](../contracts/openapi.yaml) | the HTTP API (public `/auth`, `/users` + `/internal/*`) |
+
+---
+_Cross-service questions (who calls us, Care's contract, platform data ownership) → the hub:
+`../vcare-hub/INDEX.md`. Don't clone another service just to read it._

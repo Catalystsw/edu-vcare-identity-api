@@ -1,0 +1,940 @@
+openapi: 3.1.0
+info:
+  title: Identity & Access Service API
+  version: 1.0.0
+  description: >
+    The Identity & Access Service owns WHO someone is and whether they may act:
+    accounts, authentication, roles, sessions, email verification, password
+    management, and account status. It issues signed JWTs (short-lived access +
+    rotating refresh) carrying `user_id, role, status`, which other services
+    (Care) validate LOCALLY with the shared public key — no per-request call to
+    Identity. Identity is also the issuer of service-to-service tokens and owns
+    the network-isolated `/internal/*` surface.
+
+
+    Every response uses one envelope. Success: `{ "success": true, "data": ...,
+    "meta"?: ... }`. Error: `{ "success": false, "error": { "code", "message",
+    "correlationId" } }`. This document is the SOURCE OF TRUTH; the prose docs
+    derive from it.
+  contact:
+    name: identity-team
+  license:
+    name: Proprietary
+
+servers:
+  - url: http://localhost:3000
+    description: Local development
+  - url: https://identity.vcare.internal
+    description: Internal cluster address (public + internal routes segregated at the network layer)
+
+tags:
+  - name: auth
+    description: Registration, login, sessions, email verification, and password management.
+  - name: users
+    description: User administration and per-user session management (admin or owner).
+  - name: internal
+    description: >
+      Service-to-service surface. Accepts ONLY service tokens (client-credentials),
+      REJECTS user tokens, is network-isolated from the public internet, and NEVER
+      trusts a caller-supplied X-User-Id.
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Register a new account
+      description: >
+        Creates a `pending` account (argon2id-hashed password) and issues an
+        email-verification token. Rate-limited.
+      operationId: register
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Account created (pending verification).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: Email already in use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Log in with email and password
+      description: >
+        Verifies credentials, sets an httpOnly access-token cookie, and issues a
+        rotating refresh-token cookie. Rate-limited. Error messages never reveal
+        whether the email exists.
+      operationId: login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated; access and refresh cookies set.
+          headers:
+            Set-Cookie:
+              description: httpOnly access_token and refresh_token cookies.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Invalid credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rotate the refresh token
+      description: >
+        Validates the presented refresh token, revokes it, and issues a fresh
+        access + refresh pair. Reuse of an already-revoked token revokes the
+        entire token family for that user.
+      operationId: refresh
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: New access and refresh cookies set.
+          headers:
+            Set-Cookie:
+              description: Rotated httpOnly access_token and refresh_token cookies.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "401":
+          description: Missing, expired, or revoked refresh token (family revoked on reuse).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Log out of the current session
+      description: Revokes the current session's refresh token and clears the auth cookies.
+      operationId: logout
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Session revoked; cookies cleared.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/verify-email:
+    post:
+      tags: [auth]
+      summary: Verify an email address
+      description: Consumes a single-use email-verification token and sets `emailVerifiedAt`.
+      operationId: verifyEmail
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: Email verified.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "410":
+          description: Token expired or already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /auth/resend-verification:
+    post:
+      tags: [auth]
+      summary: Re-issue an email-verification token
+      description: Mints a fresh verification token and invalidates any prior one. Rate-limited.
+      operationId: resendVerification
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "200":
+          description: If the account exists and is unverified, a new token is issued (no enumeration).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/forgot-password:
+    post:
+      tags: [auth]
+      summary: Request a password reset
+      description: >
+        Issues a password-reset token if the account exists. Always returns 200
+        regardless of existence (no account enumeration). Rate-limited.
+      operationId: forgotPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+      responses:
+        "200":
+          description: Reset flow initiated (response is identical whether or not the account exists).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/reset-password:
+    post:
+      tags: [auth]
+      summary: Reset a password with a token
+      description: >
+        Consumes a single-use reset token, sets a new password (argon2id), and
+        revokes ALL of the user's existing sessions. Rate-limited.
+      operationId: resetPassword
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "200":
+          description: Password reset; all sessions revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "410":
+          description: Token expired or already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /auth/change-password:
+    post:
+      tags: [auth]
+      summary: Change the authenticated user's password
+      description: Requires the current password; revokes other sessions on success.
+      operationId: changePassword
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: Password changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Not authenticated, or current password incorrect.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /auth/me:
+    get:
+      tags: [auth]
+      summary: Get the authenticated user's profile
+      operationId: getMe
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The authenticated user's public profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    patch:
+      tags: [auth]
+      summary: Update the authenticated user's profile
+      description: Partial update of own profile. Cannot change role, status, or email verification here.
+      operationId: updateMe
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+      responses:
+        "200":
+          description: Updated profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /users:
+    get:
+      tags: [users]
+      summary: List users (admin)
+      description: Cursor-paginated list of users. Admin only.
+      operationId: listUsers
+      security:
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/SortBy"
+        - $ref: "#/components/parameters/SortOrder"
+      responses:
+        "200":
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [users]
+      summary: Get a user by id (admin or owner)
+      operationId: getUserById
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The user's public profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{id}/status:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      tags: [users]
+      summary: Change a user's account status (admin)
+      description: >
+        Admin-only account-status transition. Setting `suspended` revokes ALL of
+        the user's refresh tokens immediately (kills live sessions).
+      operationId: updateUserStatus
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatusUpdateRequest"
+      responses:
+        "200":
+          description: Status updated (sessions revoked if suspended).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /users/{id}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    get:
+      tags: [users]
+      summary: List a user's active sessions (admin or owner)
+      operationId: listUserSessions
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The user's active sessions (refresh tokens).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [users]
+      summary: Revoke all of a user's sessions (admin or owner)
+      description: Revokes every active refresh token for the user ("log out everywhere").
+      operationId: revokeUserSessions
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: All sessions revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuccessMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /internal/users:
+    get:
+      tags: [internal]
+      summary: Batch-hydrate users by id (service token only)
+      description: >
+        Integration Case 2 (batch hydration). Returns public user records for the
+        given ids in a single query (no N+1). Service token only; rejects user
+        tokens; network-isolated. Degrade-tolerant for callers.
+      operationId: internalGetUsersByIds
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: Comma-separated list of internal user ids, e.g. `1,2,3`.
+          schema:
+            type: string
+            pattern: "^[0-9]+(,[0-9]+)*$"
+          example: "1,2,3"
+      responses:
+        "200":
+          description: The matching users (missing ids are simply absent).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserListResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/ServiceUnauthorized"
+        "403":
+          $ref: "#/components/responses/ServiceForbidden"
+
+  /internal/users/{id}/status:
+    parameters:
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      tags: [internal]
+      summary: Set a user's account status (service token only)
+      description: >
+        Integration Case 1 (verification unlock → `active`/`rejected`) and Case 3
+        (suspension → `suspended`, which revokes ALL refresh tokens in one
+        all-or-nothing transaction and MUST NOT degrade). Service token only;
+        rejects user tokens; never trusts a caller-supplied X-User-Id (target is
+        the path id).
+      operationId: internalUpdateUserStatus
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StatusUpdateRequest"
+      responses:
+        "200":
+          description: Status updated (sessions revoked if suspended).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/ServiceUnauthorized"
+        "403":
+          $ref: "#/components/responses/ServiceForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: >
+        httpOnly access-token cookie (short-lived JWT carrying user_id, role,
+        status). Used by all user-facing `/auth` and `/users` routes.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Short-lived, scoped SERVICE token obtained via the client-credentials
+        exchange. Required by every `/internal/*` route. User tokens are rejected.
+
+  parameters:
+    UserId:
+      name: id
+      in: path
+      required: true
+      description: Internal user id.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque cursor from a previous response's `meta.nextCursor`.
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Items per page.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    SortBy:
+      name: sortBy
+      in: query
+      required: false
+      description: Field to sort by.
+      schema:
+        type: string
+        default: created_at
+    SortOrder:
+      name: sortOrder
+      in: query
+      required: false
+      description: Sort direction.
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: desc
+
+  schemas:
+    Role:
+      type: string
+      enum: [patient, doctor, admin]
+    Status:
+      type: string
+      enum: [pending, active, suspended, rejected]
+
+    User:
+      type: object
+      description: Public shape of a user. NEVER includes the password hash.
+      required:
+        - id
+        - publicId
+        - email
+        - fullName
+        - role
+        - status
+        - timezone
+        - locale
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 42
+        publicId:
+          type: string
+          format: uuid
+          example: "3f2504e0-4f89-41d3-9a0c-0305e82c3301"
+        email:
+          type: string
+          format: email
+          example: "sam@example.com"
+        phone:
+          type: [string, "null"]
+          example: "+201234567890"
+        fullName:
+          type: string
+          example: "Sam Rivera"
+        avatarUrl:
+          type: [string, "null"]
+          format: uri
+          example: "https://cdn.vcare.example/avatars/42.png"
+        role:
+          $ref: "#/components/schemas/Role"
+        status:
+          $ref: "#/components/schemas/Status"
+        emailVerifiedAt:
+          type: [string, "null"]
+          format: date-time
+          example: "2026-07-23T10:15:00Z"
+        timezone:
+          type: string
+          example: "Africa/Cairo"
+        locale:
+          type: string
+          example: "en"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    Session:
+      type: object
+      description: An active session, backed by a refresh-token row.
+      required:
+        - id
+        - createdAt
+        - expiresAt
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The session's public id (refresh_tokens.public_id).
+        deviceInfo:
+          type: [string, "null"]
+          example: "Chrome on macOS"
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        current:
+          type: boolean
+          description: Whether this is the session making the request.
+          example: true
+
+    RegisterRequest:
+      type: object
+      required: [email, password, fullName, role, timezone, locale]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Plaintext password; hashed with argon2id server-side.
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 255
+        phone:
+          type: string
+          maxLength: 32
+        role:
+          $ref: "#/components/schemas/Role"
+        timezone:
+          type: string
+          example: "Africa/Cairo"
+        locale:
+          type: string
+          example: "en"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: A single-use email-verification token.
+
+    EmailRequest:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+
+    ResetPasswordRequest:
+      type: object
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          description: A single-use password-reset token.
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    UpdateMeRequest:
+      type: object
+      description: Partial update of the caller's own profile.
+      minProperties: 1
+      properties:
+        fullName:
+          type: string
+          minLength: 2
+          maxLength: 255
+        phone:
+          type: [string, "null"]
+          maxLength: 32
+        avatarUrl:
+          type: [string, "null"]
+          format: uri
+        timezone:
+          type: string
+        locale:
+          type: string
+
+    StatusUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: "#/components/schemas/Status"
+        reason:
+          type: string
+          maxLength: 500
+          description: Optional audit note (e.g. rejection or suspension reason).
+
+    PageMeta:
+      type: object
+      required: [hasMore, count]
+      properties:
+        nextCursor:
+          type: [string, "null"]
+          description: Cursor for the next page, or null when there are no more.
+        hasMore:
+          type: boolean
+        count:
+          type: integer
+          description: Number of items in this page.
+
+    UserResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          $ref: "#/components/schemas/User"
+
+    UserListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/User"
+        meta:
+          $ref: "#/components/schemas/PageMeta"
+
+    SessionListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+
+    SuccessMessage:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+          const: true
+        data:
+          type: object
+          properties:
+            message:
+              type: string
+              example: "ok"
+
+    Error:
+      type: object
+      description: The one platform-wide error envelope.
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          const: false
+        error:
+          type: object
+          required: [code, message, correlationId]
+          properties:
+            code:
+              type: string
+              description: Stable AppError name (matches errors.ts).
+              example: "InvalidCredentials"
+            message:
+              type: string
+              example: "Invalid email or password."
+            correlationId:
+              type: string
+              description: Request id, also echoed in the X-CorrelationId response header.
+              example: "b1a7c2e0-9d3f-4a11-8c6e-2f0a1b2c3d4e"
+
+  responses:
+    ValidationError:
+      description: Request body or query failed validation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing or invalid user authentication.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Authenticated but not permitted (role or ownership).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Too many requests; the endpoint is rate-limited.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServiceUnauthorized:
+      description: >
+        Missing/invalid service token, OR a user token was presented to an
+        `/internal/*` route (user tokens are rejected).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ServiceForbidden:
+      description: Valid service token but out of scope for this internal route.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

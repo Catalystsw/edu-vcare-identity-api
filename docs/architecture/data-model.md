@@ -1,0 +1,105 @@
+---
+title: Architecture — Data Model
+owner: identity-team
+service: identity-service
+status: stable
+diataxis: reference
+last_verified: 2026-07-23
+tags: [architecture, data-model, schema, reference]
+related: [overview, sessions-tokens, security]
+---
+
+# Architecture — Data Model
+
+Four owned tables. Conventions follow the **`write-migration`** skill: `id BIGSERIAL` PK, external
+`public_id UUID`, all timestamps `TIMESTAMPTZ` (UTC), soft-delete `deleted_at` on accounts, enum-likes
+as `VARCHAR CHECK (...)` matching `enums.ts`, every FK gets a named constraint **and** a covering
+index. Every schema change is an append-only migration. Passwords/tokens are stored **hashed**, never
+plaintext.
+
+## `users`
+The account record — the platform's answer to "who is this and may they act".
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` PK | Internal, never exposed. |
+| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | External identifier. `uq_` + `idx_`. |
+| `email` | `VARCHAR(255) NOT NULL` | Login identity. Unique among live rows (partial index). |
+| `phone` | `VARCHAR(32)` | Nullable; optional contact. |
+| `password_hash` | `VARCHAR(255) NOT NULL` | argon2id (bcrypt fallback). Never logged or returned. |
+| `full_name` | `VARCHAR(255) NOT NULL` | Display name. |
+| `avatar_url` | `TEXT` | Nullable. |
+| `role` | `VARCHAR(20) NOT NULL CHECK (role IN ('patient','doctor','admin'))` | Carried in the JWT. |
+| `status` | `VARCHAR(20) NOT NULL CHECK (status IN ('pending','active','suspended','rejected'))` | Carried in the JWT; drives local authorization in Care. |
+| `email_verified_at` | `TIMESTAMPTZ` | Nullable — set when email is verified. |
+| `timezone` | `VARCHAR(64) NOT NULL` | IANA tz; rendering happens in-app, never in a column. |
+| `locale` | `VARCHAR(16) NOT NULL` | e.g. `en`, `ar`. |
+| `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+| `updated_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+| `deleted_at` | `TIMESTAMPTZ` | Soft-delete; nullable, no default. |
+
+**Constraints & indexes**
+- `uq_users_public_id UNIQUE (public_id)`; `idx_users_public_id` — public lookups.
+- `CREATE UNIQUE INDEX uq_users_email ON users (email) WHERE deleted_at IS NULL;` — one live account
+  per email; a soft-deleted row does not block re-registration.
+- `idx_users_status` — admin/list filtering by account status.
+
+## `refresh_tokens`
+One row per issued refresh token; rotation writes a new row and revokes the old. Sessions are these
+rows. See [sessions-tokens.md](./sessions-tokens.md).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` PK | |
+| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | External session id (for `/users/:id/sessions`). |
+| `user_id` | `BIGINT NOT NULL` | Owner. |
+| `token_hash` | `VARCHAR(255) NOT NULL` | Hash of the refresh token; the raw token is never stored. |
+| `expires_at` | `TIMESTAMPTZ NOT NULL` | Absolute expiry. |
+| `revoked_at` | `TIMESTAMPTZ` | Nullable; set on rotation, logout, reuse-detection, or suspension. |
+| `device_info` | `VARCHAR(255)` | Nullable; user-agent / device label for the sessions list. |
+| `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+
+**Constraints & indexes**
+- `fk_refresh_tokens_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
+- `idx_refresh_tokens_user_id` — list/revoke a user's sessions; covers the FK.
+- `idx_refresh_tokens_token_hash` — validate a presented refresh token on `/auth/refresh`.
+- `uq_refresh_tokens_public_id UNIQUE (public_id)`.
+
+## `password_resets`
+Short-lived, single-use password-reset tokens.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` PK | |
+| `user_id` | `BIGINT NOT NULL` | Owner. |
+| `token` | `VARCHAR(255) NOT NULL` | Single-use secret (hashed at rest). |
+| `expires_at` | `TIMESTAMPTZ NOT NULL` | Absolute expiry. |
+| `used_at` | `TIMESTAMPTZ` | Nullable; set when consumed so it cannot be reused. |
+| `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+
+**Constraints & indexes**
+- `fk_password_resets_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
+- `idx_password_resets_user_id` — covers the FK.
+- `idx_password_resets_token` — look up a reset by its token on `/auth/reset-password`.
+
+## `email_verifications`
+Short-lived email-verification tokens.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` PK | |
+| `user_id` | `BIGINT NOT NULL` | Owner. |
+| `token` | `VARCHAR(255) NOT NULL` | Single-use secret (hashed at rest). |
+| `expires_at` | `TIMESTAMPTZ NOT NULL` | Absolute expiry. |
+| `verified_at` | `TIMESTAMPTZ` | Nullable; set when consumed. |
+| `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+
+**Constraints & indexes**
+- `fk_email_verifications_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
+- `idx_email_verifications_user_id` — covers the FK; find a user's outstanding verification.
+- `idx_email_verifications_token` — look up a verification by its token on `/auth/verify-email`.
+
+## Notes
+- **No `SELECT *`** in repositories; each repo declares a `<MODULE>_COLUMNS` const.
+- **No N+1** on `/internal/users?ids=` — batch with a single `WHERE id IN (...)` (`whereIn`).
+- Money rules (INT minor units) are not applicable here but the platform convention stands.
