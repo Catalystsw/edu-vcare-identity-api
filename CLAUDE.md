@@ -182,7 +182,7 @@ Clinical/marketplace domain (Care) · payments/refunds/insurance · prescription
 - **`cross-service-integration`** — before touching any `/internal/*` endpoint, the service-token flow, or the three integration cases.
 - **`rbac-ownership-guard`** — before adding/reviewing any endpoint with role or ownership rules.
 
-**Installed skills** (`.agents/skills/`, from skills.sh) cover the stack — reach for them by topic: `postgresql-best-practices`, `sql-best-practices`, `redis-best-practices`, `express-typescript`, `nodejs-development`, `typescript`, `zod-schema-validation`, `clean-architecture`, `microservices`, `performance-optimization`, `jest`, `testing`, `security-best-practices`, `jwt-security`, `oauth-implementation`, `docker`, `ci-cd-best-practices`, `observability-guidelines`, `git-workflow`.
+**Installed skills** (`.claude/skills/`, from skills.sh) cover the stack — reach for them by topic: `postgresql-best-practices`, `sql-best-practices`, `redis-best-practices`, `express-typescript`, `nodejs-development`, `typescript`, `zod-schema-validation`, `clean-architecture`, `microservices`, `performance-optimization`, `jest`, `testing`, `security-best-practices`, `jwt-security`, `oauth-implementation`, `docker`, `ci-cd-best-practices`, `observability-guidelines`, `git-workflow`.
 
 ## 20. System design — "let's system design"
 When the user says **"let's system design"** (or asks to design/architect something), **follow `.claude/commands/system-design.md`** — the interactive architect. It runs a Socratic, one-question-at-a-time dialogue, then records decisions as `docs/system-design.md` + `docs/architecture/*` shards + `docs/adr/NNNN-*.md`, updating the hub for cross-service topics. Do not free-hand architecture; use the command.
