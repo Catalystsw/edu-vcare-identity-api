@@ -11,6 +11,11 @@ related: [system-design, integration, data-model]
 
 # Architecture — Overview
 
+> **Service-altitude doc.** This describes **Identity's** role and boundaries. For the **platform**
+> architecture (system-of-systems, capacity model, deployment topology, NFR/SLO), start at the hub:
+> [`../vcare-hub/architecture/overview.md`](../../../vcare-hub/architecture/overview.md). Placement rule:
+> [hub ADR 0004](../../../vcare-hub/adr/0004-doc-altitude-split.md).
+
 ## Role in the platform
 The Virtual Care Platform is two backend services:
 

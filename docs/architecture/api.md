@@ -47,8 +47,14 @@ related: [system-design, security, integration]
 
 | Method | Path | Purpose | Integration case |
 |---|---|---|---|
-| `GET` | `/internal/users?ids=1,2,3` | Batch-hydrate public user records (single `IN` query, no N+1). | **Case 2** — degrade-tolerant. |
-| `PATCH` | `/internal/users/:id/status` | Set account status (`active`/`rejected`/`suspended`). Suspension revokes all refresh tokens. | **Case 1** (verification unlock) and **Case 3** (suspension — must not degrade). |
+| `POST` | `/internal/auth/token` | Client-credentials exchange: present `SERVICE_CLIENT_ID`/`SECRET`, receive a short-lived scoped service token. Rate-limited. | — (issuance; see [ADR 0005](../adr/0005-service-token-exchange-endpoint.md)) |
+| `GET` | `/internal/users?ids=1,2,3` | Batch-hydrate public user records (single `IN` query, no N+1). **Max 100 ids per request.** | **Case 2** — degrade-tolerant. |
+| `PATCH` | `/internal/users/:id/status` | Set account status (`active`/`rejected`/`suspended`). Suspension revokes all refresh tokens. Records a `user_status_events` audit row. | **Case 1** (verification unlock) and **Case 3** (suspension — must not degrade). |
+
+## Operational (`/api`) — public
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/api/health` | public | Liveness/readiness: verifies **PostgreSQL and Redis**. `200 {status:"ok"}` / `503 {status:"degraded"}`. Used by ALB readiness/triage — see [operations.md](./operations.md). |
 
 ## Ownership & roles
 - Role comes from the **verified JWT**; ownership is resolved **server-side**, never from client input.

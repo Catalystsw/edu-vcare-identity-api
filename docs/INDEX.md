@@ -32,8 +32,21 @@ folder tree).
 | [architecture/security.md](./architecture/security.md) | understand hashing, cookies, RBAC + ownership, secrets, rate limits | explanation |
 | [architecture/sessions-tokens.md](./architecture/sessions-tokens.md) | understand access vs rotating refresh, reuse detection, revoke-family | explanation |
 | [architecture/integration.md](./architecture/integration.md) | understand the S2S token flow and the three Care→Identity cases | explanation |
+| [architecture/capacity.md](./architecture/capacity.md) | see scale assumptions, sizing, and why argon2 is the constraint | explanation |
+| [architecture/operations.md](./architecture/operations.md) | understand bottlenecks, the ECS + ALB deployment, CI/CD, alerting | explanation |
 | [architecture/observability.md](./architecture/observability.md) | understand logs, correlation-id propagation, health checks | explanation |
 | [architecture/future.md](./architecture/future.md) | see what is deferred (Phase-2 AI, events) and why | explanation |
+
+## Per-module workflow (`docs/<module>/`)
+The per-module dev + review loop (`/brainstorm → /construct-spec → /develop → /write-tests →
+/manual-qa → /review-code → /update-docs`) writes `docs/<module>/{brainstorm,spec,tasks,manual-qa}.md`
+and `docs/<module>/reviews/`.
+
+| Module | Read it when you need to… | Status |
+|---|---|---|
+| [bootstrap/](./bootstrap/) | understand the app skeleton + cross-cutting infra (lib/pkg, server, health, docker, CI, tests) | implemented |
+
+Domain modules (users, auth, sessions, …) appear here as they are built.
 
 ## Contracts (source of truth — prose above derives from these)
 | Contract | Defines |

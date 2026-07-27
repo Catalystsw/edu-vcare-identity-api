@@ -22,8 +22,9 @@ sync_to_hub: catalog/identity-service.card.md
 | **Owner** | identity-team |
 | **Status** | active |
 | **Tier** | 1 (sync, critical path) |
-| **Runtime** | Node.js + TypeScript, Express v5 |
-| **Datastore** | PostgreSQL (own schema), Redis (sessions / idempotency) |
+| **Runtime** | Node.js + TypeScript, Express v5; deployed on AWS ECS Fargate behind an ALB (autoscaled on CPU) |
+| **Datastore** | PostgreSQL Multi-AZ (own schema) + read replica, Redis (sessions / idempotency) |
+| **Scale target** | ~250k users / ~30k DAU / ~300 logins-min peak — CPU-bound on argon2 (see [architecture/capacity.md](./architecture/capacity.md)) |
 
 ## Responsibilities
 Owns **who someone is and whether they may act**: accounts, authentication, roles, sessions, email
@@ -32,7 +33,7 @@ rotating refresh) that other services validate **locally** with the shared publi
 **issuer** for service-to-service tokens and owns the `/internal/users` surface.
 
 ## Data owned
-`users`, `refresh_tokens`, `password_resets`, `email_verifications`. See
+`users`, `refresh_tokens`, `password_resets`, `email_verifications`, `user_status_events`. See
 [architecture/data-model.md](./architecture/data-model.md). Never stores clinical or marketplace data.
 
 ## Depends on

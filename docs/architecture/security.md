@@ -25,6 +25,9 @@ Identity is the platform's trust anchor, so its security posture is **stricter t
 - The **refresh token rotates** and is delivered in its own httpOnly cookie; only its hash is stored.
 - JWT signing uses an **asymmetric** key: Identity holds the private key, other services hold only the
   public key. Full lifecycle in [sessions-tokens.md](./sessions-tokens.md).
+- **Key distribution is via env config, not a JWKS endpoint** — Identity's private key and Care's copy
+  of the public key are supplied through env/secrets; rotation is a coordinated config change (runbook).
+  See [ADR 0007](../adr/0007-jwt-key-distribution-via-env.md).
 
 ## RBAC + ownership (deny-by-default)
 - Every endpoint is authorized: role from the **verified JWT**, ownership resolved **server-side**.
@@ -44,7 +47,11 @@ Rate-limited endpoints (abuse / brute-force / enumeration surfaces):
 - `POST /auth/forgot-password` and `POST /auth/reset-password` — reset abuse; `forgot-password` also
   returns 200 regardless of whether the account exists (no account enumeration).
 - `POST /auth/resend-verification` — email-bombing.
-- The service-token exchange — S2S credential abuse.
+- `POST /internal/auth/token` — the service-token exchange (S2S credential abuse).
+
+**Failed-login policy (MVP):** progressive rate-limiting + ALB WAF rate rules, **no hard account
+lockout** — lockout is a DoS vector against real users. Revisit alongside MFA if abuse data warrants.
+See [ADR 0003](../adr/0003-identity-nfrs-and-token-policy.md).
 
 ## Secrets
 - All secrets are `zod`-validated env with **no defaults**: `JWT_ACCESS_SECRET`/private key,

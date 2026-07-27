@@ -37,8 +37,34 @@ tags:
       Service-to-service surface. Accepts ONLY service tokens (client-credentials),
       REJECTS user tokens, is network-isolated from the public internet, and NEVER
       trusts a caller-supplied X-User-Id.
+  - name: ops
+    description: Operational endpoints (health) used by load-balancer probes and on-call triage.
 
 paths:
+  /api/health:
+    get:
+      tags: [ops]
+      summary: Health check (DB + Redis)
+      description: >
+        Verifies PostgreSQL and Redis connectivity. Returns 200 when both are
+        reachable, 503 (degraded) naming the down dependency. Used by the ALB
+        readiness probe and the runbook's first triage step.
+      operationId: health
+      security: []
+      responses:
+        "200":
+          description: Both dependencies reachable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: One or more dependencies are unreachable (degraded).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
   /auth/register:
     post:
       tags: [auth]
@@ -469,6 +495,42 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /internal/auth/token:
+    post:
+      tags: [internal]
+      summary: Service-token exchange (client-credentials)
+      description: >
+        Client-credentials grant. A calling service presents its
+        SERVICE_CLIENT_ID/SERVICE_CLIENT_SECRET and receives a short-lived, scoped
+        service token used as the `bearerAuth` on every other `/internal/*` route.
+        Network-isolated and rate-limited. No static forever-key. See
+        `docs/adr/0005-service-token-exchange-endpoint.md`.
+      operationId: internalIssueServiceToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceTokenRequest"
+      responses:
+        "200":
+          description: A short-lived scoped service token.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceTokenResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          description: Invalid client credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /internal/users:
     get:
       tags: [internal]
@@ -476,7 +538,8 @@ paths:
       description: >
         Integration Case 2 (batch hydration). Returns public user records for the
         given ids in a single query (no N+1). Service token only; rejects user
-        tokens; network-isolated. Degrade-tolerant for callers.
+        tokens; network-isolated. Degrade-tolerant for callers. At most 100 ids
+        per request.
       operationId: internalGetUsersByIds
       security:
         - bearerAuth: []
@@ -484,10 +547,10 @@ paths:
         - name: ids
           in: query
           required: true
-          description: Comma-separated list of internal user ids, e.g. `1,2,3`.
+          description: Comma-separated list of internal user ids (max 100), e.g. `1,2,3`.
           schema:
             type: string
-            pattern: "^[0-9]+(,[0-9]+)*$"
+            pattern: "^[0-9]+(,[0-9]+){0,99}$"
           example: "1,2,3"
       responses:
         "200":
@@ -868,6 +931,57 @@ components:
             message:
               type: string
               example: "ok"
+
+    ServiceTokenRequest:
+      type: object
+      required: [grant_type, client_id, client_secret]
+      properties:
+        grant_type:
+          type: string
+          const: client_credentials
+        client_id:
+          type: string
+          description: SERVICE_CLIENT_ID of the calling service.
+        client_secret:
+          type: string
+          description: SERVICE_CLIENT_SECRET of the calling service.
+
+    ServiceTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token:
+          type: string
+          description: Short-lived scoped service JWT; used as the Bearer on `/internal/*`.
+        token_type:
+          type: string
+          const: Bearer
+        expires_in:
+          type: integer
+          description: Token lifetime in seconds.
+          example: 300
+        scope:
+          type: string
+          description: Space-delimited granted scopes.
+          example: "internal.users:read internal.users:write"
+
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        dependencies:
+          type: object
+          description: Per-dependency reachability.
+          properties:
+            postgres:
+              type: string
+              enum: [up, down]
+            redis:
+              type: string
+              enum: [up, down]
 
     Error:
       type: object

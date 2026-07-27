@@ -11,7 +11,7 @@ related: [overview, sessions-tokens, security]
 
 # Architecture — Data Model
 
-Four owned tables. Conventions follow the **`write-migration`** skill: `id BIGSERIAL` PK, external
+Five owned tables. Conventions follow the **`write-migration`** skill: `id BIGSERIAL` PK, external
 `public_id UUID`, all timestamps `TIMESTAMPTZ` (UTC), soft-delete `deleted_at` on accounts, enum-likes
 as `VARCHAR CHECK (...)` matching `enums.ts`, every FK gets a named constraint **and** a covering
 index. Every schema change is an append-only migration. Passwords/tokens are stored **hashed**, never
@@ -98,6 +98,27 @@ Short-lived email-verification tokens.
 - `fk_email_verifications_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
 - `idx_email_verifications_user_id` — covers the FK; find a user's outstanding verification.
 - `idx_email_verifications_token` — look up a verification by its token on `/auth/verify-email`.
+
+## `user_status_events`
+Append-only audit of every account-status transition (suspension/rejection reason, actor, when). Written
+by **one insert inside the status-change transaction**, so the audit row and the `users.status` update
+are all-or-nothing. Distinct from Care's `audit_logs` (clinical actions, different owner). See
+[ADR 0004](../adr/0004-account-status-audit-table.md).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `BIGSERIAL` PK | |
+| `user_id` | `BIGINT NOT NULL` | Subject of the transition. |
+| `from_status` | `VARCHAR(20) NOT NULL CHECK (from_status IN ('pending','active','suspended','rejected'))` | Status before the change. |
+| `to_status` | `VARCHAR(20) NOT NULL CHECK (to_status IN ('pending','active','suspended','rejected'))` | Status after the change. |
+| `reason` | `VARCHAR(500)` | Nullable; rejection/suspension note from `StatusUpdateRequest.reason`. |
+| `actor` | `VARCHAR(255) NOT NULL` | Admin `public_id` (public path) or `'care-service'` (internal path). Resolved server-side, never from client input. |
+| `source` | `VARCHAR(20) NOT NULL CHECK (source IN ('public','internal'))` | Which surface drove the change. |
+| `created_at` | `TIMESTAMPTZ NOT NULL DEFAULT NOW()` | |
+
+**Constraints & indexes**
+- `fk_user_status_events_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
+- `idx_user_status_events_user_id (user_id, created_at)` — a user's transition history, newest first; covers the FK.
 
 ## Notes
 - **No `SELECT *`** in repositories; each repo declares a `<MODULE>_COLUMNS` const.

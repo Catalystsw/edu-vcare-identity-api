@@ -24,11 +24,13 @@ detail lives in the `architecture/` shards below; the HTTP surface is defined by
 | Shard | One-line purpose |
 |---|---|
 | [architecture/overview.md](./architecture/overview.md) | Role in the platform, boundaries, what it owns and what it never touches. |
-| [architecture/data-model.md](./architecture/data-model.md) | The four owned tables — columns, types, constraints, indexes, FKs. |
+| [architecture/data-model.md](./architecture/data-model.md) | The five owned tables — columns, types, constraints, indexes, FKs. |
 | [architecture/api.md](./architecture/api.md) | Endpoint reference, mirroring the OpenAPI contract (contract wins). |
 | [architecture/security.md](./architecture/security.md) | argon2id, cookie/token policy, RBAC + ownership, rate limits, secrets. |
 | [architecture/sessions-tokens.md](./architecture/sessions-tokens.md) | Access vs rotating refresh, reuse detection, revoke-family, JWT claims. |
 | [architecture/integration.md](./architecture/integration.md) | The service-token flow it issues + the three Care→Identity cases. |
+| [architecture/capacity.md](./architecture/capacity.md) | Scale assumptions, request/storage sizing, the argon2 constraint. |
+| [architecture/operations.md](./architecture/operations.md) | Bottlenecks → mitigations, the ECS + ALB topology, CI/CD, alerting. |
 | [architecture/observability.md](./architecture/observability.md) | Structured logs, correlation-id propagation, health checks. |
 | [architecture/future.md](./architecture/future.md) | Deferred work: Phase-2 AI service, events/AsyncAPI. |
 

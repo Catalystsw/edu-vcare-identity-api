@@ -188,6 +188,13 @@ Clinical/marketplace domain (Care) · payments/refunds/insurance · prescription
 When the user says **"let's system design"** (or asks to design/architect something), **follow `.claude/commands/system-design.md`** — the interactive architect. It runs a Socratic, one-question-at-a-time dialogue, then records decisions as `docs/system-design.md` + `docs/architecture/*` shards + `docs/adr/NNNN-*.md`, updating the hub for cross-service topics. Do not free-hand architecture; use the command.
 
 ## 21. Documentation structure
+
+> ### 🚦 DOC PLACEMENT IS BINDING — SERVICE docs are SCOPED · HUB docs are GENERAL (hub [ADR 0004](../vcare-hub/adr/0004-doc-altitude-split.md))
+> Decide **altitude before writing any doc.** Getting this wrong (a platform doc in the service) is a recurring, high-severity mistake.
+> - **GENERAL / platform → the HUB (`../vcare-hub/architecture/`):** architecture **overview**, **capacity** model, **deployment** topology, **NFR/SLO**, landscape, data-ownership, and any ADR whose consequences cross services. Anything spanning ≥2 services or describing the whole platform.
+> - **SCOPED / service → this repo (`docs/`):** ONLY Identity's own internals — its data-model, api, security, sessions-tokens, integration surface, its **service-specific** capacity/operations, module specs, service-local ADRs. **Link UP** to the hub; **never** copy a platform doc down.
+> - **The one-line test:** *would another service need this doc to reason about the system?* → **YES = hub · NO = service.**
+
 Per-module dev + review workflow is the backbone; the advanced structure extends it. **Diátaxis is a lens (a `type` label), not a folder tree.**
 
 ```
@@ -195,7 +202,9 @@ docs/
   INDEX.md            # router — READ FIRST
   service-card.md     # 30-sec summary — synced to the hub (../vcare-hub)
   system-design.md    # focused service architecture (heavy content → architecture/ shards)
-  architecture/       # overview, data-model, api, security, sessions-tokens, integration, observability, future
+  architecture/       # SERVICE-altitude only: overview, data-model, api, security, sessions-tokens,
+                      #   integration, capacity (Identity-specific), operations (Identity-specific),
+                      #   observability, future. PLATFORM-altitude architecture lives in the hub (rule 7).
   runbook.md          # on-call / how-to
   quickstart.md       # tutorial-lens getting started
   adr/                # numbered, append-only decisions
@@ -204,11 +213,14 @@ contracts/
   openapi.yaml        # HTTP contract — SOURCE OF TRUTH (incl. /internal/*)
 ```
 
-**Doc rules:** (1) **frontmatter mandatory** on every doc (`title, owner, service, status, last_verified, tags, related`, + `module`/`diataxis` where they apply); bump `last_verified` to today when you touch a doc. (2) **Contracts are the source of truth** — `spec.md`/api prose mirror `contracts/openapi.yaml`; the contract wins. (3) **Keep `docs/INDEX.md` current.** (4) **Service card ↔ hub** — update `service-card.md` on any change to domains/data/endpoints; the hub re-syncs it (never hand-copy). (5) **Decisions → ADRs** (append-only). (6) **One doc = one job.**
+**Doc rules:** (1) **frontmatter mandatory** on every doc (`title, owner, service, status, last_verified, tags, related`, + `module`/`diataxis` where they apply); bump `last_verified` to today when you touch a doc. (2) **Contracts are the source of truth** — `spec.md`/api prose mirror `contracts/openapi.yaml`; the contract wins. (3) **Keep `docs/INDEX.md` current.** (4) **Service card ↔ hub** — update `service-card.md` on any change to domains/data/endpoints; the hub re-syncs it (never hand-copy). (5) **Decisions → ADRs** (append-only). (6) **One doc = one job.** (7) **Doc altitude — platform vs service (binding, hub [ADR 0004](../vcare-hub/adr/0004-doc-altitude-split.md)):** a doc lives by **altitude**, not by who wrote it. **Platform-altitude** docs — anything that spans/compares services or describes the whole system: the platform **architecture overview, capacity model, deployment topology, NFR/SLO targets**, landscape, data-ownership, and cross-service ADRs — live in the **hub** (`../vcare-hub/architecture/`), authored there. **Service-altitude** docs — how **Identity** is built: its own overview/data-model/api/security/sessions-tokens, its **service-specific** capacity (argon2 budget) and operations (its ALB/pooling specifics), service-local ADRs — live **here**, with an **up-link** to the hub for platform context. **Never duplicate** — the service doc links up, it does not copy platform content down.
 
 ## 22. The workflow
 `/brainstorm → /construct-spec → /develop → /write-tests → /manual-qa → /review-code → /update-docs` (or `/develop-feature-e2e`), plus `/system-design` for architecture. Task status `[ ]→[~]→[x]` in `tasks.md`. Code-review lifecycle: `/review-code` creates findings → `/develop <m> --fix-review` resolves → `/review-code` verifies and **deletes the review file when clean** (absence = clean). `/review-code` fans out parallel dimension reviewers for non-trivial modules (token-smart gate).
 
 ## 23. Cross-service context (the hub)
-This repo knows only itself. For "who calls us", a Care contract, or platform data-ownership → the **hub** at `../vcare-hub`, start at its `INDEX.md`. Retrieval escalates cheapest-first:
-1. local grep → 2. hub `INDEX.md` → 3. hub content (stop — most answers are here) → 4. **is Care checked out locally** (`../vcare-care-api`)? if yes read its docs on disk; **if unsure, ASK** → 5. GitHub MCP peek → 6. clone only to actually work there. Never clone a service just to read its docs.
+This repo knows only itself. For "who calls us", a Care contract, or platform data-ownership → the **hub** at `../vcare-hub`, start at its `INDEX.md`.
+
+**When to READ the hub** (retrieval escalates cheapest-first): 1. local grep → 2. hub `INDEX.md` → 3. hub content (stop — most answers are here) → 4. **is Care checked out locally** (`../vcare-care-api`)? if yes read its docs on disk; **if unsure, ASK** → 5. GitHub MCP peek → 6. clone only to actually work there. Never clone a service just to read its docs.
+
+**When to WRITE in the hub vs here** (doc-altitude rule, §21 rule 7): write **in the hub** when the doc is **platform-altitude** — it spans/compares services or describes the whole system (platform architecture overview, capacity model, deployment topology, NFR/SLO, landscape, data-ownership, cross-service ADRs). Write **here** when it concerns **only Identity's internals**, and add an up-link to the hub. If a `/system-design` pass produces both, write the platform part in the hub and the service part here — don't pile platform docs into this repo. Synced artifacts (`service-card.md`, `contracts/openapi.yaml`) stay here as source of truth; the hub **re-syncs** them (`cd ../vcare-hub && scripts/sync-from-spoke.sh identity-service ../vcare-identity-api`), never hand-copied.

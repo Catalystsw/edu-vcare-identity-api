@@ -1,0 +1,16 @@
+node_modules
+dist
+coverage
+.git
+.github
+.idea
+.vscode
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+tests
+docs
+contracts
+*.md

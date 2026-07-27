@@ -14,21 +14,24 @@ related: [runbook, system-design, api]
 Learning-oriented happy path: from zero to a first authenticated request
 (**register → verify → login → `/auth/me`**).
 
-> ⚠️ Docs-scaffold repo: application code is added later by the `/develop` workflow. Commands marked
-> `(planned)` show the intended shape; the HTTP surface is already fixed by
-> [`contracts/openapi.yaml`](../contracts/openapi.yaml).
+> ⚠️ The **infrastructure skeleton is scaffolded and runs** (app boots, `/api/health` is live, migrations
+> apply). The **auth/business endpoints below are `(planned)`** — added per module by the `/develop`
+> workflow; their HTTP surface is already fixed by [`contracts/openapi.yaml`](../contracts/openapi.yaml).
 
 ## 1. Prerequisites
-Node 20+, PostgreSQL 16, Redis 7 running locally.
+Node 20+, Docker (for Postgres 16 + Redis 7). RS256 keypairs for the access + service tokens (the
+`.env.example` header shows the `openssl` commands).
 
-## 2. Configure & run
+## 2. Configure & run (works today)
 ```bash
-cp .env.example .env    # DATABASE_URL, REDIS_URL, JWT_* keys, ARGON2_*, SERVICE_JWT_*, SERVICE_CLIENT_*
-npm install             # (planned)
-npm run migrate         # (planned) creates users, refresh_tokens, password_resets, email_verifications
-npm run dev             # (planned) starts on PORT
+cp .env.example .env             # fill secrets: DATABASE_URL, REDIS_URL, JWT_* keys, ARGON2_*, SERVICE_JWT_*, SERVICE_CLIENT_*
+docker compose up -d postgres redis
+npm install
+npm run migrate                  # applies migrations (starts with the pgcrypto extension)
+npm run dev                      # starts on PORT with reload
 ```
-Check it is alive: `curl http://localhost:$PORT/api/health` → `{"status":"ok"}`.
+Check it is alive: `curl http://localhost:$PORT/api/health` → `{"status":"ok","dependencies":{"postgres":"up","redis":"up"}}`.
+Run tests: `npm test` (unit; no infra needed) · `npm run test:integration` (real DB/Redis).
 
 ## 3. Register an account
 Creates a `pending` account and issues an email-verification token.

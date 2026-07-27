@@ -1,0 +1,59 @@
+import type {Request, Response, NextFunction} from "express";
+import {redis} from "../redis/redis";
+import {AppError} from "../error/AppError";
+import {logger} from "../logger/logger";
+
+const TTL_SECONDS = 24 * 60 * 60; // cache a completed response for 24h (§10)
+
+interface StoredResponse {
+    statusCode: number;
+    body: unknown;
+}
+
+/**
+ * Redis-backed idempotency middleware for state-changing routes (§10). The first
+ * request with a given `Idempotency-Key` executes and its response is cached;
+ * retries with the same key return the cached response. Keys are per-key, not
+ * per-user. With `{strict:true}` a missing key is a 400.
+ */
+export function idempotency(opts: {strict?: boolean} = {}) {
+    return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+        const key = req.header("Idempotency-Key");
+
+        if (!key) {
+            if (opts.strict) {
+                return next(new AppError("Idempotency-Key header is required", 400, "IdempotencyKeyRequired"));
+            }
+            return next();
+        }
+
+        const redisKey = `idem:${key}`;
+
+        try {
+            const cached = await redis.get(redisKey);
+            if (cached) {
+                const stored = JSON.parse(cached) as StoredResponse;
+                res.status(stored.statusCode).json(stored.body);
+                return;
+            }
+        } catch (err) {
+            // Degrade gracefully (§11): if Redis is unavailable, proceed without idempotency.
+            logger.warn("Idempotency read failed; proceeding", {error: (err as Error).message});
+            return next();
+        }
+
+        // Capture the response body so it can be cached on a successful send.
+        const originalJson = res.json.bind(res);
+        res.json = (body: unknown): Response => {
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+                const stored: StoredResponse = {statusCode: res.statusCode, body};
+                redis
+                    .set(redisKey, JSON.stringify(stored), "EX", TTL_SECONDS)
+                    .catch((err) => logger.warn("Idempotency write failed", {error: (err as Error).message}));
+            }
+            return originalJson(body);
+        };
+
+        next();
+    };
+}
