@@ -3,7 +3,7 @@ title: Identity & Access Service — Service Card
 owner: identity-team
 service: identity-service
 status: stable
-last_verified: 2026-07-23
+last_verified: 2026-07-28
 tags: [service-card, catalog]
 related: [index, runbook, integration]
 sync_to_hub: catalog/identity-service.card.md
@@ -33,8 +33,21 @@ rotating refresh) that other services validate **locally** with the shared publi
 **issuer** for service-to-service tokens and owns the `/internal/users` surface.
 
 ## Data owned
-`users`, `refresh_tokens`, `password_resets`, `email_verifications`, `user_status_events`. See
+`users`, `refresh_tokens`, `email_verifications`, `password_resets`, `user_status_events`. See
 [architecture/data-model.md](./architecture/data-model.md). Never stores clinical or marketplace data.
+_All five tables shipped (2026-07-28): the six modules — auth, sessions, email-verification,
+password-management, users, internal — are implemented and review-clean._
+
+## Endpoints (live)
+Public `/auth`: `POST /auth/register`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`,
+`PATCH /auth/me`, `POST /auth/refresh`, `POST /auth/verify-email`, `POST /auth/resend-verification`,
+`POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/change-password`.
+Account administration: `GET /users`, `GET /users/:id`, `PATCH /users/:id/status`,
+`GET /users/:id/sessions`, `DELETE /users/:id/sessions`.
+Service-to-service `/internal/*` (network-isolated): `POST /internal/auth/token`,
+`GET /internal/users?ids=`, `PATCH /internal/users/:id/status`.
+Operational: `GET /api/health`.
+Full surface (schemas, status/error codes) in [`contracts/openapi.yaml`](../contracts/openapi.yaml).
 
 ## Depends on
 | Kind | Source | For |

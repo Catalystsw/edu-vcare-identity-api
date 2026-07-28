@@ -3,7 +3,7 @@ title: Identity & Access Service — Docs Index
 owner: identity-team
 service: identity-service
 status: stable
-last_verified: 2026-07-23
+last_verified: 2026-07-28
 tags: [index, router, identity]
 related: [service-card, system-design]
 ---
@@ -45,8 +45,14 @@ and `docs/<module>/reviews/`.
 | Module | Read it when you need to… | Status |
 |---|---|---|
 | [bootstrap/](./bootstrap/) | understand the app skeleton + cross-cutting infra (lib/pkg, server, health, docker, CI, tests) | implemented |
+| [auth/](./auth/) | register / login / logout / me — the foundation module (ships `users` + `refresh_tokens` + `email_verifications`; minimal session + email-verification seams; see [ADR 0008](./adr/0008-idempotency-excludes-secret-minting-auth-flows.md)) | implemented (integration + manual-QA infra-pending) |
+| [sessions/](./sessions/) | refresh-token rotation, reuse detection → family revoke, session list/revoke-all, and the `revokeAllForUser` seam | implemented (integration + manual-QA infra-pending) |
+| [email-verification/](./email-verification/) | verify a mailbox (`POST /auth/verify-email`) and re-issue a token (`POST /auth/resend-verification`); consumes the `email_verifications` table the `auth` seam issues into | implemented (integration + manual-QA infra-pending) |
+| [password-management/](./password-management/) | forgot / reset / change password (`POST /auth/{forgot,reset,change}-password`); ships the `password_resets` table, a shared `PasswordService`, and the `revokeAllExcept` / `setPasswordHash` seams (US2) | implemented (integration + manual-QA infra-pending) |
+| [users/](./users/) | admin account administration — `GET /users` (list, cursor-paginated), `GET /users/:id` (admin-or-owner), `PATCH /users/:id/status` (admin); ships the `user_status_events` audit table and the shared `UserStatusService.changeStatus` seam reused by the `/internal` module (US2) | implemented (integration + manual-QA infra-pending) |
+| [internal/](./internal/) | the network-isolated `/internal/*` S2S surface — `POST /internal/auth/token` (client-credentials exchange), `GET /internal/users?ids=` (batch hydrate, Case 2), `PATCH /internal/users/:id/status` (Cases 1 & 3); adds `requireScope` + `userRepository.findByIds`, reuses `UserStatusService.changeStatus` (US2) | implemented (integration + manual-QA infra-pending) |
 
-Domain modules (users, auth, sessions, …) appear here as they are built.
+Domain modules appear here as they are built.
 
 ## Contracts (source of truth — prose above derives from these)
 | Contract | Defines |

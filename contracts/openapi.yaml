@@ -184,6 +184,8 @@ paths:
                 $ref: "#/components/schemas/SuccessMessage"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /auth/verify-email:
     post:
@@ -328,6 +330,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /auth/me:
     get:
@@ -369,6 +373,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /users:
     get:
@@ -411,6 +417,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -430,6 +438,8 @@ paths:
       operationId: updateUserStatus
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -444,7 +454,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          description: >
+            Bad request. The `error.code` is one of: `ValidationError` (bad/missing
+            `status`, over-long `reason`, or a non-numeric `:id`), `InvalidStatusTransition`
+            (target is already in the requested status — a no-op, no audit row written), or
+            `IdempotencyKeyRequired` (the `Idempotency-Key` header is missing). Same
+            envelope for all three.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -630,6 +649,16 @@ components:
         type: integer
         format: int64
         minimum: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Idempotency key for this state-changing request (§10). The first request is
+        processed and its response cached (TTL 24h); retries with the same key return the
+        cached response. A missing key is rejected with `400 IdempotencyKeyRequired`.
+      schema:
+        type: string
     Cursor:
       name: cursor
       in: query
@@ -777,7 +806,12 @@ components:
           type: string
           maxLength: 32
         role:
-          $ref: "#/components/schemas/Role"
+          type: string
+          enum: [patient, doctor]
+          description: >
+            Public self-registration is restricted to `patient` and `doctor`.
+            `admin` accounts are provisioned out-of-band (never self-registered) —
+            see docs/auth/spec.md §9 decision #3.
         timezone:
           type: string
           example: "Africa/Cairo"

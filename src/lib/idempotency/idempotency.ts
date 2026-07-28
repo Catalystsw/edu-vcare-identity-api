@@ -13,8 +13,14 @@ interface StoredResponse {
 /**
  * Redis-backed idempotency middleware for state-changing routes (§10). The first
  * request with a given `Idempotency-Key` executes and its response is cached;
- * retries with the same key return the cached response. Keys are per-key, not
- * per-user. With `{strict:true}` a missing key is a 400.
+ * retries with the same key return the cached response. With `{strict:true}` a
+ * missing key is a 400.
+ *
+ * The cache key is namespaced by the authenticated principal (user id, else calling
+ * service client id, else `anon`) AND the operation (method + route path) so a
+ * replayed key can never return another caller's cached body (A01 broken access
+ * control). This middleware runs AFTER `authenticate`/`requireServiceToken`, so
+ * `req.user`/`req.service` are already populated on protected routes.
  */
 export function idempotency(opts: {strict?: boolean} = {}) {
     return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -27,12 +33,18 @@ export function idempotency(opts: {strict?: boolean} = {}) {
             return next();
         }
 
-        const redisKey = `idem:${key}`;
+        const principal = req.user?.userId ?? req.service?.clientId ?? "anon";
+        const redisKey = `idem:${principal}:${req.method}:${req.baseUrl}${req.path}:${key}`;
 
         try {
             const cached = await redis.get(redisKey);
             if (cached) {
                 const stored = JSON.parse(cached) as StoredResponse;
+                // Deliberately store/replay ONLY {statusCode, body} — never Set-Cookie.
+                // A Set-Cookie may carry a secret (e.g. the raw refresh token on login), and
+                // the cache lives in Redis for 24h; persisting it would store a replayable
+                // token at rest (§7/§8/§14). Cookie-minting flows are exempted from
+                // idempotency instead (see auth/routes.ts — login is not idempotent).
                 res.status(stored.statusCode).json(stored.body);
                 return;
             }
