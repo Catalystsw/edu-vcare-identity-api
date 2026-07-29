@@ -47,5 +47,3 @@ _Source: docs/users/spec.md • Updated: 2026-07-29_
 - Idempotent `PATCH /users/:id/status`: same key replays the cached 200 with no second audit row; the
   cache is namespaced per principal so a second admin reusing the key on the SAME target (caller as the only
   variable) executes its own request rather than being served the first admin's body — integration.
-</content>
-</invoke>

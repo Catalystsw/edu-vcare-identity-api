@@ -1,6 +1,7 @@
 import {UsersService} from "../../../src/app/users/service/users.service";
 import * as userRepository from "../../../src/app/auth/repository/user.repository";
-import {decodeKeysetCursor} from "../../../src/lib/http/pagination/keyset-cursor";
+import {decodeKeysetCursor, encodeKeysetCursor} from "../../../src/lib/http/pagination/keyset-cursor";
+import {AppError} from "../../../src/lib/error/AppError";
 import {UserResponseDto} from "../../../src/app/auth/dto/user-response.dto";
 import {UserEntity} from "../../../src/app/auth/entity/user.entity";
 import {Role, Status} from "../../../src/app/auth/enums";
@@ -130,13 +131,27 @@ describe("UsersService", () => {
             expect(meta.count).toBe(2);
         });
 
-        it("should forward the parsed params (incl. an opaque cursor) straight to the repository", async () => {
+        it("should forward the parsed params (incl. a VALID opaque cursor) straight to the repository", async () => {
             mockedUserRepo.listUsers.mockResolvedValue([]);
-            const p = params({limit: 50, cursor: "opaque-cursor", sortOrder: "asc"});
+            const cursor = encodeKeysetCursor("2026-07-28T10:00:00.500456Z", 21);
+            const p = params({limit: 50, cursor, sortOrder: "asc"});
 
             await service.listUsers(p);
 
             expect(mockedUserRepo.listUsers).toHaveBeenCalledWith(p, expect.anything());
+        });
+
+        it("should 400 (never 500) on a present-but-malformed cursor, before touching the repo", async () => {
+            // A hand-forged cursor whose timestamp is not the generated micro-UTC format would
+            // otherwise be bound verbatim into the keyset predicate and 500 at Postgres.
+            const malformed = encodeKeysetCursor("not-a-timestamp", 1);
+
+            const err = await service.listUsers(params({cursor: malformed})).catch((e) => e);
+
+            expect(err).toBeInstanceOf(AppError);
+            expect(err.statusCode).toBe(400);
+            expect(err.code).toBe("ValidationError");
+            expect(mockedUserRepo.listUsers).not.toHaveBeenCalled();
         });
     });
 

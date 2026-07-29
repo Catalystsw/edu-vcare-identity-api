@@ -33,7 +33,7 @@ its cookie response would store the raw refresh token at rest). Cookies are http
 `-c cookies.txt -b cookies.txt`.
 
 ```bash
-BASE=http://localhost:3000
+BASE=http://localhost:3000/api
 
 # 1. Register (expect 201, status "pending", NO cookies)
 curl -si $BASE/auth/register -H 'Content-Type: application/json' -H 'Idempotency-Key: reg-1' \

@@ -3,6 +3,7 @@ import type {Knex} from "knex";
 import {v4 as uuidv4} from "uuid";
 import {TOKENS} from "../../../lib/di/tokens";
 import {db} from "../../../lib/knex/knex";
+import {withTransaction} from "../../../lib/knex/transaction";
 import {env} from "../../../lib/config/env";
 import {signAccessToken} from "../../../lib/auth/access-token";
 import {InvalidTokenError, ForbiddenError} from "../../../lib/auth/errors";
@@ -92,6 +93,12 @@ export class SessionService {
                 throw InvalidTokenError;
             }
 
+            // 2b. Serialize with the bulk-revoke path on this user: take the per-user advisory
+            //    lock (held to commit) BEFORE minting a child, so a concurrent suspension /
+            //    password-reset bulk revoke cannot run between our reuse check and the child
+            //    insert and leave the freshly-minted token alive (§13 rule 5 / ADR 0002).
+            await refreshTokenRepository.acquireUserLock(row.userId, trx);
+
             // 3. Reuse detection — an already-revoked token means theft/replay (or a
             //    serialized concurrent rotate): revoke the entire family, then commit so
             //    it persists, then throw.
@@ -175,7 +182,13 @@ export class SessionService {
      * the count revoked; idempotent (a second call revokes 0).
      */
     async revokeAllForUser(userId: number, conn: Knex = db): Promise<number> {
-        return refreshTokenRepository.revokeAllForUser(userId, conn);
+        // Serialize with `rotate` via the per-user advisory lock, INSIDE a transaction so the
+        // lock is held until commit: a concurrent rotation blocks here and its child is then
+        // included in the revoke — no live token survives suspension/password-reset (rule 5).
+        return withTransaction(conn, async (trx) => {
+            await refreshTokenRepository.acquireUserLock(userId, trx);
+            return refreshTokenRepository.revokeAllForUser(userId, trx);
+        });
     }
 
     /**
@@ -187,7 +200,12 @@ export class SessionService {
      */
     async revokeAllExcept(userId: number, keepRawToken: string, conn: Knex = db): Promise<number> {
         const keepHash = keepRawToken ? hashToken(keepRawToken) : "";
-        return refreshTokenRepository.revokeAllExcept(userId, keepHash, conn);
+        // Same per-user advisory lock as `revokeAllForUser`/`rotate` (held to commit) so a
+        // concurrent rotation cannot slip a new live token past this bulk revoke (rule 5).
+        return withTransaction(conn, async (trx) => {
+            await refreshTokenRepository.acquireUserLock(userId, trx);
+            return refreshTokenRepository.revokeAllExcept(userId, keepHash, trx);
+        });
     }
 
     /** Endpoint helper: authorize owner-or-admin, then list the target's active sessions. */

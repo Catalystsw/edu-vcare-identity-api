@@ -22,8 +22,8 @@ The account record — the platform's answer to "who is this and may they act".
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | `BIGSERIAL` PK | Internal integer PK. Exposed in the `User` response per the contract (`User.id`, `int64`) alongside `public_id`; not accepted as external input (lookups/routes use `public_id`). |
-| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | External identifier. `uq_users_public_id` (the UNIQUE btree also serves lookups). |
+| `id` | `BIGSERIAL` PK | Internal integer PK. Exposed in the `User` response per the contract (`User.id`, `int64`) alongside `public_id`, and it is the id the API routes address: path params are typed `integer, minimum 1` and parsed by `parseIdParam` (e.g. `GET /users/:id`, `PATCH /internal/users/:id/status`). |
+| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | Stable external/UUID identifier surfaced in the `User` response and used as the opaque session id for `/users/:id/sessions`. `uq_users_public_id` (the UNIQUE btree also serves public-id lookups). |
 | `email` | `VARCHAR(255) NOT NULL` | Login identity; stored lower-cased. Unique among live rows (partial index). |
 | `phone` | `VARCHAR(32)` | Nullable; optional contact. |
 | `password_hash` | `VARCHAR(255) NOT NULL` | argon2id (bcrypt fallback). Never logged or returned. |

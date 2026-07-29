@@ -43,21 +43,28 @@ export class UserStatusService {
         source: StatusEventSource,
         conn: Knex = db,
     ): Promise<UserEntity> {
-        // 1. Load the LIVE target; missing/soft-deleted → 404, no write, no trx.
-        const target = await this.userReader.findActiveById(targetId, conn);
-        if (!target) {
-            throw UserNotFoundError;
-        }
+        // The ENTIRE read → validate → flip → (revoke) → audit sequence runs in ONE
+        // transaction, and the target is read `FOR UPDATE` INSIDE it. Reading + validating the
+        // status OUTSIDE the trx (as before) let two concurrent transitions both observe
+        // `pending`, both pass the no-op guard, and both write `from_status=pending` — the row
+        // lock now serializes them: the loser re-reads the ALREADY-transitioned status under the
+        // lock and correctly takes the 404/no-op path. `withTransaction` opens the trx FROM
+        // `conn` (module 6 may pass its own), commits on clean return, rolls back on any throw.
+        return withTransaction(conn, async (trx) => {
+            // 1. Load the LIVE target UNDER A ROW LOCK; missing/soft-deleted → 404 (rollback).
+            const target = await this.userReader.findActiveByIdForUpdate(targetId, trx);
+            if (!target) {
+                throw UserNotFoundError;
+            }
 
-        // 2. No-op guard — a same-status "transition" is not an event: 400, nothing written.
-        if (target.status === toStatus) {
-            throw InvalidStatusTransitionError;
-        }
+            // 2. No-op guard under the lock — a same-status "transition" is not an event: 400.
+            //    Because the read is locked, a concurrent identical transition can no longer
+            //    slip past this check (it blocks, then re-reads the new status here).
+            if (target.status === toStatus) {
+                throw InvalidStatusTransitionError;
+            }
 
-        // 3. One transaction: flip status → (if suspended) revoke ALL sessions → one audit
-        //    row. `withTransaction` opens the trx FROM `conn` (module 6 may pass its own
-        //    connection), commits on clean return, and rolls back on any throw (§8).
-        await withTransaction(conn, async (trx) => {
+            // 3. Flip status → (if suspended) revoke ALL sessions → one audit row.
             await userRepository.updateStatus(targetId, toStatus, trx);
 
             if (toStatus === Status.Suspended) {
@@ -77,9 +84,9 @@ export class UserStatusService {
                 },
                 trx,
             );
-        });
 
-        // 4. Return the post-transition entity for the controller to map via UserResponseDto.
-        return new UserEntity({...target, status: toStatus, updatedAt: new Date()});
+            // 4. Return the post-transition entity for the controller to map via UserResponseDto.
+            return new UserEntity({...target, status: toStatus, updatedAt: new Date()});
+        });
     }
 }

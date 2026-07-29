@@ -4,7 +4,7 @@ import {decodeKeysetCursor} from "../../../lib/http/pagination/keyset-cursor";
 import type {PaginationParams} from "../../../lib/http/pagination/cursor-pagination";
 import {UserEntity} from "../entity/user.entity";
 import type {Role, Status} from "../enums";
-import type {ListUsersRow, NewUserRow, UpdateUserRow, UserRow} from "../types";
+import type {ListUsersRow, NewUserRow, UpdateUserRow, UserLookupOptions, UserRow} from "../types";
 
 /**
  * `users` repository — exported functions (not a class, §5). Every function takes
@@ -73,13 +73,21 @@ export async function findByEmail(email: string, conn: Knex = db): Promise<UserE
     return row ? toEntity(row as UserRow) : null;
 }
 
-/** Find a LIVE user by internal id. */
-export async function findById(id: number, conn: Knex = db): Promise<UserEntity | null> {
-    const row = await conn(TABLE)
-        .select(...USERS_COLUMNS)
-        .where({id})
-        .whereNull("deleted_at")
-        .first();
+/**
+ * Find a LIVE user by internal id. Pass `{forUpdate:true}` (inside a transaction) to take a
+ * row lock (`SELECT … FOR UPDATE`) so a status transition reads + validates the CURRENT row
+ * under the lock — two concurrent transitions then serialize instead of both seeing `pending`.
+ */
+export async function findById(
+    id: number,
+    conn: Knex = db,
+    options: UserLookupOptions = {},
+): Promise<UserEntity | null> {
+    const query = conn(TABLE).select(...USERS_COLUMNS).where({id}).whereNull("deleted_at");
+    if (options.forUpdate) {
+        query.forUpdate();
+    }
+    const row = await query.first();
     return row ? toEntity(row as UserRow) : null;
 }
 

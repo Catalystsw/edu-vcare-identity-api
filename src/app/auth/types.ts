@@ -1,6 +1,11 @@
 import type {UserEntity} from "./entity/user.entity";
 import type {Role, Status} from "./enums";
 
+/** Optional read modifiers for a `users` lookup. `forUpdate` takes a row lock (`SELECT … FOR UPDATE`). */
+export interface UserLookupOptions {
+    forUpdate?: boolean;
+}
+
 /** Return shape of the issuance seams (§1). Both are structurally `{rawToken, expiresAt}`. */
 export interface IssuedToken {
     rawToken: string;

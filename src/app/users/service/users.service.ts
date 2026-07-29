@@ -2,7 +2,8 @@ import {injectable} from "tsyringe";
 import type {Knex} from "knex";
 import {db} from "../../../lib/knex/knex";
 import type {PaginationParams, PaginationMeta} from "../../../lib/http/pagination/cursor-pagination";
-import {encodeKeysetCursor} from "../../../lib/http/pagination/keyset-cursor";
+import {encodeKeysetCursor, decodeKeysetCursor} from "../../../lib/http/pagination/keyset-cursor";
+import {AppError} from "../../../lib/error/AppError";
 import {ForbiddenError} from "../../../lib/auth/errors";
 import type {AuthUser} from "../../../lib/types/express";
 import type {UserEntity} from "../../auth/entity/user.entity";
@@ -25,6 +26,14 @@ export class UsersService {
      * across rows sharing a `created_at`. No authz (the route enforces admin).
      */
     async listUsers(params: PaginationParams, conn: Knex = db): Promise<{data: UserEntity[]; meta: PaginationMeta}> {
+        // A present-but-undecodable cursor is a malformed request → 400 BEFORE the DB read,
+        // never silently treated as the first page (which would hide client bugs) and never
+        // bound verbatim into the keyset predicate (a Postgres cast 500). An absent cursor is
+        // the first page and is fine.
+        if (params.cursor !== undefined && decodeKeysetCursor(params.cursor) === null) {
+            throw new AppError("Invalid cursor", 400, "ValidationError");
+        }
+
         const rows = await userRepository.listUsers(params, conn);
 
         const hasMore = rows.length > params.limit;

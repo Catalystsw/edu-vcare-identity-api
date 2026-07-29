@@ -13,11 +13,11 @@ export async function up(knex: Knex): Promise<void> {
         CREATE TABLE user_status_events (
             id BIGSERIAL PRIMARY KEY,
             user_id BIGINT NOT NULL,
-            from_status VARCHAR(20) NOT NULL CHECK (from_status IN ('pending','active','suspended','rejected')),
-            to_status VARCHAR(20) NOT NULL CHECK (to_status IN ('pending','active','suspended','rejected')),
+            from_status VARCHAR(20) NOT NULL CONSTRAINT chk_user_status_events_from_status CHECK (from_status IN ('pending','active','suspended','rejected')),
+            to_status VARCHAR(20) NOT NULL CONSTRAINT chk_user_status_events_to_status CHECK (to_status IN ('pending','active','suspended','rejected')),
             reason VARCHAR(500),
             actor VARCHAR(255) NOT NULL,
-            source VARCHAR(20) NOT NULL CHECK (source IN ('public','internal')),
+            source VARCHAR(20) NOT NULL CONSTRAINT chk_user_status_events_source CHECK (source IN ('public','internal')),
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
             CONSTRAINT fk_user_status_events_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

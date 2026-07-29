@@ -502,5 +502,3 @@ Implemented as specced (module 6 of 6, `/develop` 2026-07-28). No deviations fro
   regression.
 - `tests/integration/internal.test.ts` — written; not executed here (requires live Postgres + Redis:
   `docker compose up -d postgres redis && npm run migrate && npm run test:integration`).
-</content>
-</invoke>

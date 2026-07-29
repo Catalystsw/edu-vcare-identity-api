@@ -21,6 +21,16 @@ export class UserReaderService {
     }
 
     /**
+     * Find a LIVE user by internal id under a row lock (`SELECT … FOR UPDATE`), or null. Used
+     * by `UserStatusService.changeStatus` to read + validate the CURRENT status INSIDE the
+     * transaction, so two concurrent transitions serialize on the row instead of both reading
+     * a stale `pending` (and both writing `from_status=pending`). MUST run inside a trx.
+     */
+    async findActiveByIdForUpdate(id: number, conn: Knex): Promise<UserEntity | null> {
+        return userRepository.findById(id, conn, {forUpdate: true});
+    }
+
+    /**
      * Find a LIVE user by email (case-insensitive), or null. Used by
      * `EmailVerificationService.resend` to resolve the account without reaching into
      * `auth`'s repository (§5). Composes into `conn`.

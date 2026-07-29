@@ -354,7 +354,11 @@ describe("SessionService", () => {
             const count = await service.revokeSessions(authUser({userId: "42"}), 42, conn);
 
             expect(count).toBe(3);
-            expect(mockedRepo.revokeAllForUser).toHaveBeenCalledWith(42, conn);
+            // The revoke runs inside a per-user advisory-lock transaction (not the raw conn) so
+            // it serializes with concurrent rotations — the lock is taken FIRST, on the trx.
+            expect(mockedRepo.acquireUserLock).toHaveBeenCalledWith(42, trx);
+            expect(mockedRepo.revokeAllForUser).toHaveBeenCalledWith(42, trx);
+            expect(trx.commit).toHaveBeenCalledTimes(1);
         });
 
         it("should be idempotent — a second revoke returns 0 and still succeeds", async () => {
@@ -377,6 +381,46 @@ describe("SessionService", () => {
                 service.revokeSessions(authUser({userId: "1", role: "admin"}), 12345, conn),
             ).rejects.toBe(NotFoundError);
             expect(mockedRepo.revokeAllForUser).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("per-user advisory lock serializes bulk-revoke with rotate (rule 5 / ADR 0002)", () => {
+        it("rotate takes pg_advisory_xact_lock(userId) on the trx BEFORE minting the child token", async () => {
+            const row = sessionEntity({userId: 77});
+            mockedRepo.findByHash.mockResolvedValue(row);
+            userReader.findActiveById.mockResolvedValue(userEntity({id: 77}));
+
+            await service.rotate("presented-raw-token", null, conn);
+
+            // The lock is taken on the rotation trx, keyed by the token's user, before the insert.
+            expect(mockedRepo.acquireUserLock).toHaveBeenCalledWith(77, trx);
+            const lockOrder = mockedRepo.acquireUserLock.mock.invocationCallOrder[0];
+            const insertOrder = mockedRepo.insert.mock.invocationCallOrder[0];
+            expect(lockOrder).toBeLessThan(insertOrder);
+        });
+
+        it("revokeAllForUser takes the lock then bulk-revokes, both on the same trx", async () => {
+            mockedRepo.revokeAllForUser.mockResolvedValue(2);
+
+            await service.revokeAllForUser(42, conn);
+
+            expect(mockedRepo.acquireUserLock).toHaveBeenCalledWith(42, trx);
+            expect(mockedRepo.revokeAllForUser).toHaveBeenCalledWith(42, trx);
+            const lockOrder = mockedRepo.acquireUserLock.mock.invocationCallOrder[0];
+            const revokeOrder = mockedRepo.revokeAllForUser.mock.invocationCallOrder[0];
+            expect(lockOrder).toBeLessThan(revokeOrder);
+        });
+
+        it("revokeAllExcept takes the lock then bulk-revokes (keeping the caller's session), on the trx", async () => {
+            mockedRepo.revokeAllExcept.mockResolvedValue(1);
+
+            await service.revokeAllExcept(42, "keep-this-raw-token", conn);
+
+            expect(mockedRepo.acquireUserLock).toHaveBeenCalledWith(42, trx);
+            expect(mockedRepo.revokeAllExcept).toHaveBeenCalledWith(42, hashToken("keep-this-raw-token"), trx);
+            const lockOrder = mockedRepo.acquireUserLock.mock.invocationCallOrder[0];
+            const revokeOrder = mockedRepo.revokeAllExcept.mock.invocationCallOrder[0];
+            expect(lockOrder).toBeLessThan(revokeOrder);
         });
     });
 

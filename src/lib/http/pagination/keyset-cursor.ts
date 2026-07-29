@@ -27,6 +27,15 @@ export function encodeKeysetCursor(createdAt: string, id: number): string {
     return Buffer.from(`${createdAt}|${id}`, "utf8").toString("base64url");
 }
 
+/**
+ * The EXACT wire shape `encodeKeysetCursor` emits — the microsecond UTC render produced by
+ * the repo's `to_char(created_at … 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`, e.g.
+ * `2026-07-28T12:34:56.123456Z`. A decoded `createdAt` that does not match this is bound
+ * verbatim into `WHERE (created_at, id) < (?, ?)` and makes Postgres raise a cast error
+ * (surfacing as a 500), so anything else is rejected as malformed here.
+ */
+const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
+
 /** Decode an opaque cursor back to `(createdAt, id)`, or null if it is malformed. */
 export function decodeKeysetCursor(cursor: string): KeysetCursor | null {
     try {
@@ -35,7 +44,10 @@ export function decodeKeysetCursor(cursor: string): KeysetCursor | null {
         if (sep === -1) return null;
         const createdAt = decoded.slice(0, sep);
         const id = Number(decoded.slice(sep + 1));
-        if (!createdAt || !Number.isInteger(id) || id <= 0) return null;
+        if (!Number.isInteger(id) || id <= 0) return null;
+        // The timestamp must be exactly the generated format AND a real calendar instant —
+        // otherwise a hand-forged cursor like `not-a-timestamp|1` reaches Postgres and 500s.
+        if (!CURSOR_TIMESTAMP.test(createdAt) || Number.isNaN(Date.parse(createdAt))) return null;
         return {createdAt, id};
     } catch {
         return null;

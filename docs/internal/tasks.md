@@ -32,4 +32,3 @@ _Source: docs/internal/spec.md • Updated: 2026-07-28_
 - [x] (mount) routes.use("/internal", internalRoutes) in src/routes.ts
 - [x] (tests) unit — service-token / internal-users / require-scope
 - [~] (tests) integration — tests/integration/internal.test.ts (written; requires live PG+Redis)
-</content>

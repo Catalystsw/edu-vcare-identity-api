@@ -557,5 +557,3 @@ run with `docker compose up -d postgres redis && npm run migrate && npm run test
 
 **No deviations from the spec.** Docs flagged in §5 for a later pass (`docs/INDEX.md`, `docs/service-card.md`)
 were intentionally left for the final docs step, not touched here.
-</content>
-</invoke>

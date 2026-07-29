@@ -5,6 +5,7 @@ import {env} from "../../../src/lib/config/env";
 import {AuthService} from "../../../src/app/auth/service/auth.service";
 import {PasswordService} from "../../../src/app/auth/service/password.service";
 import * as userRepository from "../../../src/app/auth/repository/user.repository";
+import {sendVerificationEmail} from "../../../src/app/auth/notification/verification-email.notifier";
 import {UserEntity} from "../../../src/app/auth/entity/user.entity";
 import {Role, Status, RegisterableRole} from "../../../src/app/auth/enums";
 import {
@@ -24,6 +25,10 @@ jest.mock("argon2", () => ({
 }));
 // The repository is a collaborator — the ONLY place it may be mocked is a unit test (§12).
 jest.mock("../../../src/app/auth/repository/user.repository");
+// The notification seam is system-external — mock it to assert the fire-and-forget hand-off.
+jest.mock("../../../src/app/auth/notification/verification-email.notifier");
+
+const mockedNotifier = sendVerificationEmail as jest.MockedFunction<typeof sendVerificationEmail>;
 
 const mockedArgon2 = argon2 as unknown as {
     argon2id: number;
@@ -92,6 +97,8 @@ describe("AuthService", () => {
         );
         mockedArgon2.hash.mockResolvedValue("argon2id$hash");
         mockedArgon2.verify.mockResolvedValue(true);
+        mockedNotifier.mockReset();
+        mockedNotifier.mockResolvedValue(undefined);
     });
 
     describe("register", () => {
@@ -177,6 +184,38 @@ describe("AuthService", () => {
 
             await expect(service.register(registerDto())).rejects.toBe(EmailInUseError);
             expect(trx.rollback).toHaveBeenCalledTimes(1);
+        });
+
+        it("should hand the captured raw token to the notifier AFTER commit (fire-and-forget)", async () => {
+            const user = userEntity({id: 11});
+            mockedRepo.findByEmail.mockResolvedValue(null);
+            mockedRepo.insert.mockResolvedValue(user);
+            emailVerification.issue.mockResolvedValue({rawToken: "verify-raw", expiresAt: new Date()});
+
+            const result = await service.register(registerDto());
+
+            expect(result).toBe(user);
+            expect(trx.commit).toHaveBeenCalledTimes(1);
+            expect(mockedNotifier).toHaveBeenCalledWith(user, "verify-raw");
+        });
+
+        it("should NOT dispatch the verification email when the transaction rolls back", async () => {
+            mockedRepo.findByEmail.mockResolvedValue(null);
+            mockedRepo.insert.mockResolvedValue(userEntity());
+            emailVerification.issue.mockRejectedValue(new Error("issue failed"));
+
+            await expect(service.register(registerDto())).rejects.toThrow("issue failed");
+
+            expect(mockedNotifier).not.toHaveBeenCalled();
+        });
+
+        it("should still succeed when the fire-and-forget notifier rejects (never fails registration)", async () => {
+            const user = userEntity();
+            mockedRepo.findByEmail.mockResolvedValue(null);
+            mockedRepo.insert.mockResolvedValue(user);
+            mockedNotifier.mockRejectedValue(new Error("smtp down"));
+
+            await expect(service.register(registerDto())).resolves.toBe(user);
         });
     });
 

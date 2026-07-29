@@ -35,5 +35,3 @@ _Source: docs/password-management/spec.md • Updated: 2026-07-28_
 - [x] (tests-unit) service business rules 1–13 + DTO validation  ← §12
 - [~] (tests-integration) password-management.test.ts (written; needs live PG/Redis)
 - [ ] (manual-qa) CURL smoke  ← handed to /manual-qa
-</content>
-</invoke>

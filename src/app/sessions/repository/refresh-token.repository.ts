@@ -47,6 +47,17 @@ export async function insert(data: NewRefreshTokenRow, conn: Knex = db): Promise
 }
 
 /**
+ * Take a per-user transaction-scoped advisory lock (`pg_advisory_xact_lock(userId)`), held
+ * until the surrounding transaction ends. `rotate` and the bulk-revoke methods both acquire
+ * it so a concurrent rotation cannot insert a child token that a suspension / password-reset
+ * bulk UPDATE misses (which would leave a live refresh token alive after suspension). MUST be
+ * called INSIDE a transaction, or the lock is released immediately and serves no purpose.
+ */
+export async function acquireUserLock(userId: number, conn: Knex): Promise<void> {
+    await conn.raw("SELECT pg_advisory_xact_lock(?)", [userId]);
+}
+
+/**
  * Find the row for a presented refresh token by its hash (rotation / logout). Returns
  * the row regardless of revoked/expired state so the service can run reuse and expiry
  * checks (§4.1). Uses `idx_refresh_tokens_token_hash`. Pass `{forUpdate:true}` (inside a

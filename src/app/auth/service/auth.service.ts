@@ -4,9 +4,11 @@ import {TOKENS} from "../../../lib/di/tokens";
 import {signAccessToken} from "../../../lib/auth/access-token";
 import {withTransaction} from "../../../lib/knex/transaction";
 import {isUniqueViolation} from "../../../lib/knex/errors";
+import {logger} from "../../../lib/logger/logger";
 import {EmailVerificationService} from "../../email-verification/service/email-verification.service";
 import {SessionService} from "../../sessions/service/session.service";
 import {PasswordService} from "./password.service";
+import {sendVerificationEmail} from "../notification/verification-email.notifier";
 import * as userRepository from "../repository/user.repository";
 import type {UserEntity} from "../entity/user.entity";
 import {Status} from "../enums";
@@ -48,8 +50,8 @@ export class AuthService {
         const passwordHash = await this.password.hash(dto.password);
 
         try {
-            return await withTransaction(this.db, async (trx) => {
-                const user = await userRepository.insert(
+            const {user, rawToken} = await withTransaction(this.db, async (trx) => {
+                const created = await userRepository.insert(
                     {
                         email,
                         phone: dto.phone ?? null,
@@ -62,9 +64,17 @@ export class AuthService {
                     },
                     trx,
                 );
-                await this.emailVerification.issue(user.id, trx);
-                return user;
+                // Capture the RAW verification token so it can be delivered after commit — a
+                // discarded token here would leave the account unverifiable (email dead-end).
+                const issued = await this.emailVerification.issue(created.id, trx);
+                return {user: created, rawToken: issued.rawToken};
             });
+
+            // Only AFTER the trx commits (the account + token durably exist) hand the raw token
+            // to the fire-and-forget notifier: never awaited into the response, never logged,
+            // and a send failure can never fail the registration (§18, rule 12).
+            this.dispatchVerificationEmail(user, rawToken);
+            return user;
         } catch (err) {
             // withTransaction has already rolled back; map the unique-violation to 409.
             if (isUniqueViolation(err)) {
@@ -72,6 +82,19 @@ export class AuthService {
             }
             throw err;
         }
+    }
+
+    /**
+     * Fire-and-forget verification-email hand-off (§18, rule 12): never awaited into the
+     * request path, and a failure is logged WITHOUT the token and never propagated.
+     */
+    private dispatchVerificationEmail(user: UserEntity, rawToken: string): void {
+        void sendVerificationEmail(user, rawToken).catch((err) =>
+            logger.warn("Verification email dispatch failed", {
+                userId: user.id,
+                error: (err as Error).message,
+            }),
+        );
     }
 
     /**

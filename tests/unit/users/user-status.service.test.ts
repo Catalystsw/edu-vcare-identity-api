@@ -39,7 +39,7 @@ function userEntity(overrides: Partial<UserEntity> = {}): UserEntity {
 describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
     let service: UserStatusService;
     let sessions: jest.Mocked<Pick<SessionService, "revokeAllForUser">>;
-    let userReader: jest.Mocked<Pick<UserReaderService, "findActiveById">>;
+    let userReader: jest.Mocked<Pick<UserReaderService, "findActiveByIdForUpdate">>;
     let trx: {commit: jest.Mock; rollback: jest.Mock};
     let conn: Knex;
 
@@ -48,7 +48,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
         trx = {commit: jest.fn().mockResolvedValue(undefined), rollback: jest.fn().mockResolvedValue(undefined)};
         conn = {transaction: jest.fn().mockResolvedValue(trx)} as unknown as Knex;
         sessions = {revokeAllForUser: jest.fn().mockResolvedValue(0)};
-        userReader = {findActiveById: jest.fn()};
+        userReader = {findActiveByIdForUpdate: jest.fn()};
         service = new UserStatusService(
             sessions as unknown as SessionService,
             userReader as unknown as UserReaderService,
@@ -59,7 +59,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
 
     describe("suspension revokes ALL sessions atomically + one audit row (rules 4 & 5)", () => {
         it("should revoke every session AND write one audit row in the SAME trx as the status flip", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Active}));
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Active}));
 
             const result = await service.changeStatus(42, Status.Suspended, "policy breach", "admin-public-id", "public", conn);
 
@@ -86,7 +86,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
         });
 
         it("should roll back and persist NOTHING when the audit insert fails (all-or-nothing)", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Active}));
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Active}));
             mockedEventRepo.insertStatusEvent.mockRejectedValueOnce(new Error("insert failed"));
 
             await expect(
@@ -98,7 +98,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
         });
 
         it("should roll back the status flip if revoke-all fails (revoke + flip are atomic)", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Active}));
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Active}));
             sessions.revokeAllForUser.mockRejectedValueOnce(new Error("redis/db down"));
 
             await expect(
@@ -113,7 +113,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
 
     describe("non-suspend transitions never touch sessions (rule 4)", () => {
         it("should NOT call revokeAllForUser when activating a pending account, still writing one audit row", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Pending}));
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Pending}));
 
             await service.changeStatus(42, Status.Active, "approved", "care-service", "internal", conn);
 
@@ -132,7 +132,7 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
         });
 
         it("should carry actor/source verbatim from the CALLER (server-resolved, rule 9) — internal path", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Pending}));
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Pending}));
 
             await service.changeStatus(7, Status.Rejected, "not eligible", "care-service", "internal", conn);
 
@@ -143,31 +143,50 @@ describe("UserStatusService.changeStatus (shared seam — §4.1)", () => {
     });
 
     describe("same-status no-op → 400, nothing written (rule 6)", () => {
-        it("should throw InvalidStatusTransition and open NO trx / write NOTHING", async () => {
-            userReader.findActiveById.mockResolvedValue(userEntity({status: Status.Active}));
+        it("should read the target UNDER A ROW LOCK, throw InvalidStatusTransition, and roll back", async () => {
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Active}));
 
             await expect(
                 service.changeStatus(42, Status.Active, null, "admin-public-id", "public", conn),
             ).rejects.toBe(InvalidStatusTransitionError);
 
-            expect(conn.transaction).not.toHaveBeenCalled();
+            // The read + no-op check happen INSIDE the trx (locked read) so a concurrent
+            // identical transition cannot slip past the guard on a stale status.
+            expect(conn.transaction).toHaveBeenCalledTimes(1);
+            expect(userReader.findActiveByIdForUpdate).toHaveBeenCalledWith(42, trx);
+            expect(trx.rollback).toHaveBeenCalledTimes(1);
+            expect(trx.commit).not.toHaveBeenCalled();
             expect(mockedUserRepo.updateStatus).not.toHaveBeenCalled();
             expect(mockedEventRepo.insertStatusEvent).not.toHaveBeenCalled();
             expect(sessions.revokeAllForUser).not.toHaveBeenCalled();
         });
     });
 
-    describe("absent/soft-deleted target → 404, no trx (rule 7)", () => {
-        it("should throw UserNotFound when findActiveById returns null, opening no trx", async () => {
-            userReader.findActiveById.mockResolvedValue(null);
+    describe("absent/soft-deleted target → 404 (rule 7)", () => {
+        it("should read the target FOR UPDATE inside the trx, throw UserNotFound, and roll back", async () => {
+            userReader.findActiveByIdForUpdate.mockResolvedValue(null);
 
             await expect(
                 service.changeStatus(12345, Status.Suspended, null, "admin-public-id", "public", conn),
             ).rejects.toBe(UserNotFoundError);
 
-            expect(conn.transaction).not.toHaveBeenCalled();
+            expect(userReader.findActiveByIdForUpdate).toHaveBeenCalledWith(12345, trx);
+            expect(trx.rollback).toHaveBeenCalledTimes(1);
+            expect(trx.commit).not.toHaveBeenCalled();
             expect(mockedUserRepo.updateStatus).not.toHaveBeenCalled();
             expect(mockedEventRepo.insertStatusEvent).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("locked read (concurrency — rules 4–7)", () => {
+        it("should load the target with findActiveByIdForUpdate (FOR UPDATE) INSIDE the trx, not before it", async () => {
+            userReader.findActiveByIdForUpdate.mockResolvedValue(userEntity({status: Status.Active}));
+
+            await service.changeStatus(42, Status.Suspended, null, "admin-public-id", "public", conn);
+
+            // The lock is taken on the trx connection (not the outer `conn`) so it is held for
+            // the whole transition and released at commit — serializing concurrent transitions.
+            expect(userReader.findActiveByIdForUpdate).toHaveBeenCalledWith(42, trx);
         });
     });
 });
