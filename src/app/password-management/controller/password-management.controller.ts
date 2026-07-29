@@ -3,6 +3,7 @@ import {injectable, inject} from "tsyringe";
 import {TOKENS} from "../../../lib/di/tokens";
 import {validateBody} from "../../../lib/validation/validate";
 import {sendSuccess} from "../../../lib/http/response";
+import {getCookie} from "../../../lib/utils/cookie";
 import {REFRESH_COOKIE} from "../../sessions/cookies";
 import {PasswordManagementService} from "../service/password-management.service";
 import {ForgotPasswordRequestDto} from "../dto/forgot-password-request.dto";
@@ -48,12 +49,11 @@ export class PasswordManagementController {
     changePassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
             const dto = await validateBody(ChangePasswordRequestDto, req.body);
-            const raw = req.cookies?.[REFRESH_COOKIE];
             await this.passwordManagement.change(
                 Number(req.user!.userId),
                 dto.currentPassword,
                 dto.newPassword,
-                typeof raw === "string" ? raw : "",
+                getCookie(req, REFRESH_COOKIE),
             );
             sendSuccess(res, {message: "ok"}, 200);
         } catch (err) {
