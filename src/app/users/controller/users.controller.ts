@@ -56,7 +56,9 @@ export class UsersController {
     /**
      * `GET /users/search?id=` — the query-string counterpart to `getById`'s `:id` param.
      * Same owner-or-admin authorization (`UsersService.getById`); the only difference is
-     * where the id is read from (query vs. path).
+     * where the id is read from (query vs. path). `validateBody` validates any
+     * class-validator DTO regardless of source — it's reused here against `req.query`,
+     * mirroring `InternalUsersController.getByIds`'s `GetUsersByIdsQueryDto` usage.
      */
     getByIdQuery = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
