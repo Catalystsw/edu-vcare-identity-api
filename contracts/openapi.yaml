@@ -444,7 +444,7 @@ paths:
           schema:
             type: string
             pattern: "^[1-9][0-9]*$"
-          example: "42"
+          example: "12345"
       responses:
         "200":
           description: The user's public profile.

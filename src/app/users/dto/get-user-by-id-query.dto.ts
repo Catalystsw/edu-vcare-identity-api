@@ -8,7 +8,7 @@ import {Matches} from "class-validator";
  */
 export class GetUserByIdQueryDto {
     @Matches(/^[1-9][0-9]*$/, {
-        message: "id must be a positive integer",
+        message: "id must be a string representing a positive integer",
     })
     id!: string;
 }
