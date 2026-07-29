@@ -4,7 +4,7 @@ owner: identity-team
 service: identity-service
 status: stable
 diataxis: reference
-last_verified: 2026-07-23
+last_verified: 2026-07-28
 tags: [architecture, data-model, schema, reference]
 related: [overview, sessions-tokens, security]
 ---
@@ -22,9 +22,9 @@ The account record — the platform's answer to "who is this and may they act".
 
 | Column | Type | Notes |
 |---|---|---|
-| `id` | `BIGSERIAL` PK | Internal, never exposed. |
-| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | External identifier. `uq_` + `idx_`. |
-| `email` | `VARCHAR(255) NOT NULL` | Login identity. Unique among live rows (partial index). |
+| `id` | `BIGSERIAL` PK | Internal integer PK. Exposed in the `User` response per the contract (`User.id`, `int64`) alongside `public_id`, and it is the id the API routes address: path params are typed `integer, minimum 1` and parsed by `parseIdParam` (e.g. `GET /users/:id`, `PATCH /internal/users/:id/status`). |
+| `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | Stable external/UUID identifier surfaced in the `User` response and used as the opaque session id for `/users/:id/sessions`. `uq_users_public_id` (the UNIQUE btree also serves public-id lookups). |
+| `email` | `VARCHAR(255) NOT NULL` | Login identity; stored lower-cased. Unique among live rows (partial index). |
 | `phone` | `VARCHAR(32)` | Nullable; optional contact. |
 | `password_hash` | `VARCHAR(255) NOT NULL` | argon2id (bcrypt fallback). Never logged or returned. |
 | `full_name` | `VARCHAR(255) NOT NULL` | Display name. |
@@ -39,9 +39,13 @@ The account record — the platform's answer to "who is this and may they act".
 | `deleted_at` | `TIMESTAMPTZ` | Soft-delete; nullable, no default. |
 
 **Constraints & indexes**
-- `uq_users_public_id UNIQUE (public_id)`; `idx_users_public_id` — public lookups.
+- `uq_users_public_id UNIQUE (public_id)` — the UNIQUE btree also serves public-id lookups (no separate index).
 - `CREATE UNIQUE INDEX uq_users_email ON users (email) WHERE deleted_at IS NULL;` — one live account
   per email; a soft-deleted row does not block re-registration.
+- `CREATE INDEX idx_users_created_at_id ON users (created_at, id) WHERE deleted_at IS NULL;` — serves
+  the admin keyset list `GET /users` (`ORDER BY created_at DESC, id DESC` + keyset predicate); the
+  `(created_at, id)` order matches sort + tiebreak so each page is a range scan, not a full scan + sort.
+  Partial to mirror the query's `deleted_at IS NULL` filter.
 - `idx_users_status` — admin/list filtering by account status.
 
 ## `refresh_tokens`
@@ -54,6 +58,7 @@ rows. See [sessions-tokens.md](./sessions-tokens.md).
 | `public_id` | `UUID NOT NULL DEFAULT gen_random_uuid()` | External session id (for `/users/:id/sessions`). |
 | `user_id` | `BIGINT NOT NULL` | Owner. |
 | `token_hash` | `VARCHAR(255) NOT NULL` | Hash of the refresh token; the raw token is never stored. |
+| `family_id` | `UUID NOT NULL` | Refresh-token family (one login = one family); rotation inherits the parent's, reuse detection revokes the whole family. App-generated (UUID v4), no default. See [sessions-tokens.md](./sessions-tokens.md). |
 | `expires_at` | `TIMESTAMPTZ NOT NULL` | Absolute expiry. |
 | `revoked_at` | `TIMESTAMPTZ` | Nullable; set on rotation, logout, reuse-detection, or suspension. |
 | `device_info` | `VARCHAR(255)` | Nullable; user-agent / device label for the sessions list. |
@@ -63,6 +68,7 @@ rows. See [sessions-tokens.md](./sessions-tokens.md).
 - `fk_refresh_tokens_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`.
 - `idx_refresh_tokens_user_id` — list/revoke a user's sessions; covers the FK.
 - `idx_refresh_tokens_token_hash` — validate a presented refresh token on `/auth/refresh`.
+- `idx_refresh_tokens_family_id` — revoke an entire token family on reuse detection (ADR 0002).
 - `uq_refresh_tokens_public_id UNIQUE (public_id)`.
 
 ## `password_resets`

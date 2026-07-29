@@ -38,14 +38,31 @@ Respect the chosen mode for all pauses below.
    c. if it deleted the review file / reported no issues → the module is clean; exit the loop.
    Guard against infinite loops: if the same finding survives **3** fix rounds, stop and escalate to the user.
 7. **Update docs** — dispatch `flow-docs-updater` to reconcile spec as-built notes, tasks, and system-design.
+8. **Propagate cross-repo docs (CLAUDE.md §21/§23 — binding, do not skip)** — after the service docs are reconciled:
+   - If `docs/service-card.md` changed (domains/data/endpoints/deps/events), re-sync it into the hub with
+     `cd ../vcare-hub && scripts/sync-from-spoke.sh identity-service ../vcare-identity-api` (never hand-copy).
+   - If the feature produced any **platform-altitude** doc or decision (spans/compares services, or changes an
+     integration contract Care consumes — e.g. the `/internal/*` surface), author/update it **in the hub**
+     (`../vcare-hub/architecture/` or `../vcare-hub/adr/`) and add an up-link from the service doc; do NOT copy
+     platform content down into this repo.
+   - If a change alters a contract Care relies on, note it for the Care repo (`../vcare-care-api`) too.
+   Treat a stale hub as a blocker just like a failing test.
 
 ### Rules
 - Between phases, verify the previous phase actually succeeded (files written, typecheck/tests green) before proceeding — evidence before moving on.
 - Keep `docs/<module>/tasks.md` truthful throughout; it is the running record.
 - Never skip the testing policy or security rules to make a phase pass.
 
+### GitHub project management + PR (binding — both services use this)
+GitHub Issues are the project-management surface; every feature is tracked and shipped on its own branch via a PR. Prefer a **GitHub MCP** server if one is connected; otherwise use the **`gh` CLI**. Repos: Identity = `Catalystsw/edu-vcare-identity-api`, Care = `Catalystsw/edu-vcare-care-api`, hub = `Catalystsw/edu-vcare-hub`.
+- **At kickoff** — ensure a tracking **Issue** exists: one **epic issue per user story** with a checklist of its modules, and/or one issue per module (`gh issue create --repo <repo> --title "<US/module>" --body "<scope + acceptance>"`). Record the issue number in the module's `tasks.md`.
+- **Branch per unit of work** — never commit the feature to the default branch. `feat/<user-story-or-module>`; if on the default branch, branch first.
+- **Commits** reference the issue (Conventional Commits, e.g. `feat(auth): register+login (#12)`); end commit messages with the `Co-Authored-By` trailer.
+- **At finish** — open a **PR** for the branch (`gh pr create --repo <repo> --base main --head <branch> --title ... --body "Closes #<epic>, #<module-issues> …"`) so merging auto-closes the issues; the PR body follows the platform PR template and ends with the Generated-with trailer. For a **cross-service** feature, open the provider PR first and link it in the consumer's issue/PR.
+- Prereqs to verify before pushing: the local repo has a remote pointing at the right `Catalystsw/*` repo, and the authenticated GitHub account has push access to that org — surface a blocker rather than guessing.
+
 ### Finish
-Summarize the whole run: what was built, test results, review outcome (clean / escalated), docs updated, and any decisions still owed by the user.
+Summarize the whole run: what was built, test results, review outcome (clean / escalated), docs updated, the **issue(s) opened/closed and the PR URL**, and any decisions still owed by the user.
 
 ---
 ### Advanced doc structure (this repo)

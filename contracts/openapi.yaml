@@ -22,9 +22,9 @@ info:
     name: Proprietary
 
 servers:
-  - url: http://localhost:3000
+  - url: http://localhost:3000/api
     description: Local development
-  - url: https://identity.vcare.internal
+  - url: https://identity.vcare.internal/api
     description: Internal cluster address (public + internal routes segregated at the network layer)
 
 tags:
@@ -41,7 +41,7 @@ tags:
     description: Operational endpoints (health) used by load-balancer probes and on-call triage.
 
 paths:
-  /api/health:
+  /health:
     get:
       tags: [ops]
       summary: Health check (DB + Redis)
@@ -74,6 +74,8 @@ paths:
         email-verification token. Rate-limited.
       operationId: register
       security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -88,7 +90,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "409":
           description: Email already in use.
           content:
@@ -175,6 +177,8 @@ paths:
       operationId: logout
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: Session revoked; cookies cleared.
@@ -182,8 +186,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /auth/verify-email:
     post:
@@ -192,6 +200,8 @@ paths:
       description: Consumes a single-use email-verification token and sets `emailVerifiedAt`.
       operationId: verifyEmail
       security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -206,7 +216,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "410":
           description: Token expired or already used.
           content:
@@ -221,6 +231,8 @@ paths:
       description: Mints a fresh verification token and invalidates any prior one. Rate-limited.
       operationId: resendVerification
       security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -235,7 +247,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -248,6 +260,8 @@ paths:
         regardless of existence (no account enumeration). Rate-limited.
       operationId: forgotPassword
       security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -262,7 +276,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "429":
           $ref: "#/components/responses/RateLimited"
 
@@ -275,6 +289,8 @@ paths:
         revokes ALL of the user's existing sessions. Rate-limited.
       operationId: resetPassword
       security: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -289,7 +305,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "410":
           description: Token expired or already used.
           content:
@@ -307,6 +323,8 @@ paths:
       operationId: changePassword
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -321,13 +339,15 @@ paths:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "401":
           description: Not authenticated, or current password incorrect.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /auth/me:
     get:
@@ -352,6 +372,8 @@ paths:
       operationId: updateMe
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -366,9 +388,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /users:
     get:
@@ -411,6 +435,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -430,6 +456,8 @@ paths:
       operationId: updateUserStatus
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -444,7 +472,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          description: >
+            Bad request. The `error.code` is one of: `ValidationError` (bad/missing
+            `status`, over-long `reason`, or a non-numeric `:id`), `InvalidStatusTransition`
+            (target is already in the requested status — a no-op, no audit row written), or
+            `IdempotencyKeyRequired` (the `Idempotency-Key` header is missing). Same
+            envelope for all three.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -481,6 +518,8 @@ paths:
       operationId: revokeUserSessions
       security:
         - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: All sessions revoked.
@@ -488,6 +527,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SuccessMessage"
+        "400":
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -581,6 +622,8 @@ paths:
       operationId: internalUpdateUserStatus
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -595,7 +638,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/UserResponse"
         "400":
-          $ref: "#/components/responses/ValidationError"
+          $ref: "#/components/responses/ValidationOrIdempotencyError"
         "401":
           $ref: "#/components/responses/ServiceUnauthorized"
         "403":
@@ -630,6 +673,16 @@ components:
         type: integer
         format: int64
         minimum: 1
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Idempotency key for this state-changing request (§10). The first request is
+        processed and its response cached (TTL 24h); retries with the same key return the
+        cached response. A missing key is rejected with `400 IdempotencyKeyRequired`.
+      schema:
+        type: string
     Cursor:
       name: cursor
       in: query
@@ -777,7 +830,12 @@ components:
           type: string
           maxLength: 32
         role:
-          $ref: "#/components/schemas/Role"
+          type: string
+          enum: [patient, doctor]
+          description: >
+            Public self-registration is restricted to `patient` and `doctor`.
+            `admin` accounts are provisioned out-of-band (never self-registered) —
+            see docs/auth/spec.md §9 decision #3.
         timezone:
           type: string
           example: "Africa/Cairo"
@@ -1010,6 +1068,16 @@ components:
   responses:
     ValidationError:
       description: Request body or query failed validation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    ValidationOrIdempotencyError:
+      description: >
+        Bad request. The `error.code` is either `ValidationError` (the request body or
+        query failed validation) or `IdempotencyKeyRequired` (the required
+        `Idempotency-Key` header is missing on this strict-idempotency operation). Same
+        envelope for both.
       content:
         application/json:
           schema:

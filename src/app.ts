@@ -15,6 +15,12 @@ import {routes} from "./routes";
 export function createApp(): express.Express {
     const app = express();
 
+    // Behind the ALB (one hop), so trust exactly one proxy: `req.ip` and `X-Forwarded-For`
+    // then resolve to the REAL client, not the load balancer — the value the login /
+    // registration / password-reset rate limiters key on. A fixed hop count (not `true`)
+    // avoids trusting an arbitrary spoofed `X-Forwarded-For` chain.
+    app.set("trust proxy", 1);
+
     app.use(helmet());
     app.use(
         cors({
