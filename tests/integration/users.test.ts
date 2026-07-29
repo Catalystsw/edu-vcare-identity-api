@@ -293,6 +293,76 @@ describe("users (integration)", () => {
             expect(afterNoop).toHaveLength(1);
         });
 
+        it("should replay the cached response on a retry with the SAME Idempotency-Key and write NO second audit row", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const target = await makeUser(app); // register seeds 'pending'
+            const key = idemKey();
+
+            const first = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", admin.setCookie)
+                .set("Idempotency-Key", key)
+                .send({status: "active"});
+            expect(first.status).toBe(200);
+            expect(first.body.data.status).toBe("active");
+
+            // The retry is served from the Redis cache (§10): the transition is NOT re-executed,
+            // so it returns the stored 200 body verbatim instead of the 400 InvalidStatusTransition
+            // that a genuine active → active no-op would produce.
+            const retry = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", admin.setCookie)
+                .set("Idempotency-Key", key)
+                .send({status: "active"});
+            expect(retry.status).toBe(200);
+            expect(retry.body).toEqual(first.body);
+
+            // Exactly ONE audit row and one status flip — the replay never touched the DB.
+            const events = await db("user_status_events").where({user_id: target.userId});
+            expect(events).toHaveLength(1);
+            const updated = await db("users").where({id: target.userId}).first();
+            expect(updated.status).toBe("active");
+        });
+
+        it("should namespace the cache per principal — a second admin reusing the same key on the SAME target executes its own request", async () => {
+            const adminA = await makeUser(app, {admin: true});
+            const adminB = await makeUser(app, {admin: true});
+            const target = await makeUser(app); // register seeds 'pending'
+            const sharedKey = idemKey();
+
+            const a = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", adminA.setCookie)
+                .set("Idempotency-Key", sharedKey)
+                .send({status: "active"});
+            expect(a.status).toBe(200);
+            expect(a.body.data.status).toBe("active");
+
+            // The caller is the ONLY variable: identical method, identical URL, identical key.
+            // Everything but the `principal` segment of the cache key is held constant, so the
+            // outcome isolates the principal dimension — a pass here cannot be explained by the
+            // path segment differing. adminB must never be served adminA's cached body (A01
+            // broken access control); it runs its own active → suspended transition instead.
+            const b = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", adminB.setCookie)
+                .set("Idempotency-Key", sharedKey)
+                .send({status: "suspended"});
+            expect(b.status).toBe(200);
+            // 'suspended' — NOT the 'active' body adminA cached under the same key.
+            expect(b.body.data.status).toBe("suspended");
+
+            const targetRow = await db("users").where({id: target.userId}).first();
+            expect(targetRow.status).toBe("suspended");
+
+            // Both transitions really executed: pending → active (adminA), active → suspended (adminB).
+            const events = await db("user_status_events").where({user_id: target.userId}).orderBy("id", "asc");
+            expect(events).toHaveLength(2);
+            expect(events[0].to_status).toBe("active");
+            expect(events[1].from_status).toBe("active");
+            expect(events[1].to_status).toBe("suspended");
+        });
+
         it("should 404 when the target does not exist", async () => {
             const admin = await makeUser(app, {admin: true});
             const res = await request(app)
