@@ -5,8 +5,9 @@ import {env} from "../../../lib/config/env";
 import {AppError} from "../../../lib/error/AppError";
 import {validateBody} from "../../../lib/validation/validate";
 import {sendSuccess} from "../../../lib/http/response";
-import {setAuthCookie, clearAuthCookie} from "../../../lib/utils/cookie";
+import {setAuthCookie, clearAuthCookie, getCookie} from "../../../lib/utils/cookie";
 import {ACCESS_COOKIE} from "../../../lib/auth/authenticate";
+import {deviceInfoFrom} from "../../../lib/http/device-info";
 import {toMs} from "../../../pkg/utils/time";
 import {REFRESH_COOKIE} from "../../sessions/cookies";
 import {AuthService} from "../service/auth.service";
@@ -14,16 +15,6 @@ import {RegisterRequestDto} from "../dto/register-request.dto";
 import {LoginRequestDto} from "../dto/login-request.dto";
 import {UpdateMeRequestDto} from "../dto/update-me-request.dto";
 import {UserResponseDto} from "../dto/user-response.dto";
-
-/** Max length of the stored device label (spec decision #5). */
-const DEVICE_INFO_MAX = 255;
-
-/** Derive the session's device label from the User-Agent header (truncated, null if absent). */
-function deviceInfoFrom(req: Request): string | null {
-    const ua = req.get("user-agent");
-    if (!ua) return null;
-    return ua.slice(0, DEVICE_INFO_MAX);
-}
 
 /**
  * AuthController — thin HTTP adapter (§5): validate → call service → map to a
@@ -59,8 +50,7 @@ export class AuthController {
 
     logout = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
         try {
-            const raw = req.cookies?.[REFRESH_COOKIE];
-            await this.authService.logout(typeof raw === "string" ? raw : "");
+            await this.authService.logout(getCookie(req, REFRESH_COOKIE));
             clearAuthCookie(res, ACCESS_COOKIE);
             clearAuthCookie(res, REFRESH_COOKIE);
             sendSuccess(res, {message: "ok"}, 200);

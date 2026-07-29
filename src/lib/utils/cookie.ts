@@ -1,4 +1,4 @@
-import type {Response, CookieOptions} from "express";
+import type {Request, Response, CookieOptions} from "express";
 import {env} from "../config/env";
 
 /** Shared cookie options: httpOnly, Secure (prod), SameSite=strict. */
@@ -21,4 +21,10 @@ export function setAuthCookie(res: Response, name: string, value: string, maxAge
 /** Clear an auth cookie (logout). */
 export function clearAuthCookie(res: Response, name: string): void {
     res.clearCookie(name, {...baseOptions(0), maxAge: undefined});
+}
+
+/** Read a named cookie, returning "" (never undefined) when absent or non-string. */
+export function getCookie(req: Request, name: string): string {
+    const raw = req.cookies?.[name];
+    return typeof raw === "string" ? raw : "";
 }
