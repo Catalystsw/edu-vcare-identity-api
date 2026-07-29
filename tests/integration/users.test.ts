@@ -324,36 +324,43 @@ describe("users (integration)", () => {
             expect(updated.status).toBe("active");
         });
 
-        it("should namespace the cache per principal — a second admin reusing the same key executes its own request", async () => {
+        it("should namespace the cache per principal — a second admin reusing the same key on the SAME target executes its own request", async () => {
             const adminA = await makeUser(app, {admin: true});
             const adminB = await makeUser(app, {admin: true});
-            const targetA = await makeUser(app);
-            const targetB = await makeUser(app);
+            const target = await makeUser(app); // register seeds 'pending'
             const sharedKey = idemKey();
 
             const a = await request(app)
-                .patch(statusPath(targetA.userId))
+                .patch(statusPath(target.userId))
                 .set("Cookie", adminA.setCookie)
                 .set("Idempotency-Key", sharedKey)
                 .send({status: "active"});
             expect(a.status).toBe(200);
-            expect(a.body.data.id).toBe(targetA.userId);
+            expect(a.body.data.status).toBe("active");
 
-            // Same key value, different caller AND different target: the cache key is namespaced by
-            // principal + method + route path, so adminB must never be served adminA's cached body
-            // (A01 broken access control) — it runs its own transition.
+            // The caller is the ONLY variable: identical method, identical URL, identical key.
+            // Everything but the `principal` segment of the cache key is held constant, so the
+            // outcome isolates the principal dimension — a pass here cannot be explained by the
+            // path segment differing. adminB must never be served adminA's cached body (A01
+            // broken access control); it runs its own active → suspended transition instead.
             const b = await request(app)
-                .patch(statusPath(targetB.userId))
+                .patch(statusPath(target.userId))
                 .set("Cookie", adminB.setCookie)
                 .set("Idempotency-Key", sharedKey)
-                .send({status: "active"});
+                .send({status: "suspended"});
             expect(b.status).toBe(200);
-            expect(b.body.data.id).toBe(targetB.userId);
+            // 'suspended' — NOT the 'active' body adminA cached under the same key.
+            expect(b.body.data.status).toBe("suspended");
 
-            const targetBRow = await db("users").where({id: targetB.userId}).first();
-            expect(targetBRow.status).toBe("active");
-            const eventsB = await db("user_status_events").where({user_id: targetB.userId});
-            expect(eventsB).toHaveLength(1);
+            const targetRow = await db("users").where({id: target.userId}).first();
+            expect(targetRow.status).toBe("suspended");
+
+            // Both transitions really executed: pending → active (adminA), active → suspended (adminB).
+            const events = await db("user_status_events").where({user_id: target.userId}).orderBy("id", "asc");
+            expect(events).toHaveLength(2);
+            expect(events[0].to_status).toBe("active");
+            expect(events[1].from_status).toBe("active");
+            expect(events[1].to_status).toBe("suspended");
         });
 
         it("should 404 when the target does not exist", async () => {
