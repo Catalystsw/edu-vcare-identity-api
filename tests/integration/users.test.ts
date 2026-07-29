@@ -25,6 +25,7 @@ const REGISTER = "/api/auth/register";
 const LOGIN = "/api/auth/login";
 const usersPath = "/api/users";
 const userPath = (id: number | string): string => `/api/users/${id}`;
+const userSearchPath = (id: number | string): string => `/api/users/search?id=${id}`;
 const statusPath = (id: number | string): string => `/api/users/${id}/status`;
 
 interface RegisterBody {
@@ -170,6 +171,59 @@ describe("users (integration)", () => {
             const res = await request(app).get(userPath("abc")).set("Cookie", admin.setCookie);
             expect(res.status).toBe(400);
             expect(res.body.error.code).toBe("ValidationError");
+        });
+    });
+
+    describe("GET /users/search?id= — get by query string (owner-or-admin)", () => {
+        it("should let an owner read their own profile", async () => {
+            const patient = await makeUser(app);
+            const res = await request(app).get(userSearchPath(patient.userId)).set("Cookie", patient.setCookie);
+            expect(res.status).toBe(200);
+            expect(res.body.data.id).toBe(patient.userId);
+            expect(res.body.data).not.toHaveProperty("passwordHash");
+        });
+
+        it("should let an admin read any user", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const target = await makeUser(app);
+            const res = await request(app).get(userSearchPath(target.userId)).set("Cookie", admin.setCookie);
+            expect(res.status).toBe(200);
+            expect(res.body.data.id).toBe(target.userId);
+        });
+
+        it("should 403 a non-owner non-admin (before existence disclosure)", async () => {
+            const target = await makeUser(app);
+            const other = await makeUser(app);
+            const res = await request(app).get(userSearchPath(target.userId)).set("Cookie", other.setCookie);
+            expect(res.status).toBe(403);
+            expect(res.body.error.code).toBe("Forbidden");
+        });
+
+        it("should 404 an admin targeting a non-existent id", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const res = await request(app).get(userSearchPath(999999)).set("Cookie", admin.setCookie);
+            expect(res.status).toBe(404);
+            expect(res.body.error.code).toBe("UserNotFound");
+        });
+
+        it("should 400 ValidationError on a non-numeric id query value", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const res = await request(app).get(userSearchPath("abc")).set("Cookie", admin.setCookie);
+            expect(res.status).toBe(400);
+            expect(res.body.error.code).toBe("ValidationError");
+        });
+
+        it("should 400 ValidationError when id is missing", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const res = await request(app).get("/api/users/search").set("Cookie", admin.setCookie);
+            expect(res.status).toBe(400);
+            expect(res.body.error.code).toBe("ValidationError");
+        });
+
+        it("should 401 an unauthenticated caller", async () => {
+            const target = await makeUser(app);
+            const res = await request(app).get(userSearchPath(target.userId));
+            expect(res.status).toBe(401);
         });
     });
 

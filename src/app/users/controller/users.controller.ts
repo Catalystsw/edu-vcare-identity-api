@@ -10,6 +10,7 @@ import {UserReaderService} from "../../auth/service/user-reader.service";
 import {UsersService} from "../service/users.service";
 import {UserStatusService} from "../service/user-status.service";
 import {StatusUpdateRequestDto} from "../dto/status-update-request.dto";
+import {GetUserByIdQueryDto} from "../dto/get-user-by-id-query.dto";
 import {UserNotFoundError} from "../errors";
 
 /** `created_at` is the only whitelisted sort key (spec §3.1); anything else falls back to it. */
@@ -46,6 +47,21 @@ export class UsersController {
         try {
             const targetId = parseIdParam(req.params.id);
             const user = await this.users.getById(req.user!, targetId);
+            sendSuccess(res, UserResponseDto.from(user), 200);
+        } catch (err) {
+            next(err);
+        }
+    };
+
+    /**
+     * `GET /users/search?id=` — the query-string counterpart to `getById`'s `:id` param.
+     * Same owner-or-admin authorization (`UsersService.getById`); the only difference is
+     * where the id is read from (query vs. path).
+     */
+    getByIdQuery = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+        try {
+            const {id} = await validateBody(GetUserByIdQueryDto, req.query);
+            const user = await this.users.getById(req.user!, Number(id));
             sendSuccess(res, UserResponseDto.from(user), 200);
         } catch (err) {
             next(err);

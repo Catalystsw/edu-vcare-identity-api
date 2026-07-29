@@ -426,6 +426,41 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /users/search:
+    get:
+      tags: [users]
+      summary: Get a user by id via query string (admin or owner)
+      description: >
+        Query-string counterpart to `GET /users/{id}` — same owner-or-admin
+        authorization; only where the id is read from differs.
+      operationId: getUserByIdQuery
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: Internal user id (positive integer).
+          schema:
+            type: string
+            pattern: "^[1-9][0-9]*$"
+          example: "42"
+      responses:
+        "200":
+          description: The user's public profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /users/{id}/status:
     parameters:
       - $ref: "#/components/parameters/UserId"
