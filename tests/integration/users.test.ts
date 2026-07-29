@@ -293,6 +293,69 @@ describe("users (integration)", () => {
             expect(afterNoop).toHaveLength(1);
         });
 
+        it("should replay the cached response on a retry with the SAME Idempotency-Key and write NO second audit row", async () => {
+            const admin = await makeUser(app, {admin: true});
+            const target = await makeUser(app); // register seeds 'pending'
+            const key = idemKey();
+
+            const first = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", admin.setCookie)
+                .set("Idempotency-Key", key)
+                .send({status: "active"});
+            expect(first.status).toBe(200);
+            expect(first.body.data.status).toBe("active");
+
+            // The retry is served from the Redis cache (§10): the transition is NOT re-executed,
+            // so it returns the stored 200 body verbatim instead of the 400 InvalidStatusTransition
+            // that a genuine active → active no-op would produce.
+            const retry = await request(app)
+                .patch(statusPath(target.userId))
+                .set("Cookie", admin.setCookie)
+                .set("Idempotency-Key", key)
+                .send({status: "active"});
+            expect(retry.status).toBe(200);
+            expect(retry.body).toEqual(first.body);
+
+            // Exactly ONE audit row and one status flip — the replay never touched the DB.
+            const events = await db("user_status_events").where({user_id: target.userId});
+            expect(events).toHaveLength(1);
+            const updated = await db("users").where({id: target.userId}).first();
+            expect(updated.status).toBe("active");
+        });
+
+        it("should namespace the cache per principal — a second admin reusing the same key executes its own request", async () => {
+            const adminA = await makeUser(app, {admin: true});
+            const adminB = await makeUser(app, {admin: true});
+            const targetA = await makeUser(app);
+            const targetB = await makeUser(app);
+            const sharedKey = idemKey();
+
+            const a = await request(app)
+                .patch(statusPath(targetA.userId))
+                .set("Cookie", adminA.setCookie)
+                .set("Idempotency-Key", sharedKey)
+                .send({status: "active"});
+            expect(a.status).toBe(200);
+            expect(a.body.data.id).toBe(targetA.userId);
+
+            // Same key value, different caller AND different target: the cache key is namespaced by
+            // principal + method + route path, so adminB must never be served adminA's cached body
+            // (A01 broken access control) — it runs its own transition.
+            const b = await request(app)
+                .patch(statusPath(targetB.userId))
+                .set("Cookie", adminB.setCookie)
+                .set("Idempotency-Key", sharedKey)
+                .send({status: "active"});
+            expect(b.status).toBe(200);
+            expect(b.body.data.id).toBe(targetB.userId);
+
+            const targetBRow = await db("users").where({id: targetB.userId}).first();
+            expect(targetBRow.status).toBe("active");
+            const eventsB = await db("user_status_events").where({user_id: targetB.userId});
+            expect(eventsB).toHaveLength(1);
+        });
+
         it("should 404 when the target does not exist", async () => {
             const admin = await makeUser(app, {admin: true});
             const res = await request(app)

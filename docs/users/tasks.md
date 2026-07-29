@@ -4,14 +4,14 @@ owner: identity-team
 service: identity-service
 module: users
 status: in-progress
-last_verified: 2026-07-28
+last_verified: 2026-07-29
 tags: [users, tasks, module, user-story-2]
 related: [spec, data-model, rbac-ownership-guard]
 ---
 
 # users — Tasks
 
-_Source: docs/users/spec.md • Updated: 2026-07-28_
+_Source: docs/users/spec.md • Updated: 2026-07-29_
 
 ## Legend
 - [ ] todo  ·  [~] in-progress  ·  [x] done
@@ -44,5 +44,7 @@ _Source: docs/users/spec.md • Updated: 2026-07-28_
 - Cursor hasMore/nextCursor, no overlap on equal created_at (id tiebreak) — users.service unit.
 - actor/source server-resolved (body cannot forge) — user-status.service unit + integration.
 - Response strips hash — users.service unit (UserResponseDto).
+- Idempotent `PATCH /users/:id/status`: same key replays the cached 200 with no second audit row; the
+  cache is namespaced per principal so a second admin reusing the key executes its own request — integration.
 </content>
 </invoke>
