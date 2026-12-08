@@ -1,5 +1,11 @@
 # vcare-identity-api
 
+> [!IMPORTANT]
+> **Educational project — not for production or commercial use.** This repository is teaching and
+> demo material for Catalyst's *AI for Backend* course. It has not been fully audited and comes with
+> no warranty. See [DISCLAIMER.md](./DISCLAIMER.md) and the [license](./LICENSE.md)
+> (PolyForm Noncommercial 1.0.0).
+
 Identity & Access Service for the Virtual Care Platform. See [`docs/INDEX.md`](./docs/INDEX.md) for the
 full documentation and [`CLAUDE.md`](./CLAUDE.md) for the engineering rules.
 
