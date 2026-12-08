@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "description": "Identity & Access Service for the Virtual Care Platform",
   "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
     "node": ">=20"
   },
